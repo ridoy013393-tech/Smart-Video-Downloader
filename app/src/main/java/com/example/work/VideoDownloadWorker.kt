@@ -32,7 +32,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.InputStream
@@ -51,9 +54,15 @@ class VideoDownloadWorker(
 
     private val notificationHelper = NotificationHelper(context)
     private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        })
+        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -137,8 +146,9 @@ class VideoDownloadWorker(
                 downloadDao.updateProgress(downloadId, currentDownloaded, totalBytes)
             }
 
-            val bufferSize = 256 * 1024
-            val inputStream: InputStream = java.io.BufferedInputStream(body.byteStream(), bufferSize)
+            val readBufferSize = 128 * 1024
+            val writeBatchSize = 512 * 1024
+            val inputStream: InputStream = body.byteStream()
             val randomAccessFile = RandomAccessFile(targetFile, "rw")
             if (currentDownloaded > 0 && response.code == 206) {
                 randomAccessFile.seek(currentDownloaded)
@@ -147,7 +157,9 @@ class VideoDownloadWorker(
                 currentDownloaded = 0L
             }
 
-            val buffer = ByteArray(bufferSize)
+            val buffer = ByteArray(readBufferSize)
+            val stagingBuffer = ByteArray(writeBatchSize)
+            var stagedBytes = 0
             var bytesRead: Int
             var lastProgressTime = System.currentTimeMillis()
             var speedTrackerStart = System.currentTimeMillis()
@@ -158,16 +170,35 @@ class VideoDownloadWorker(
                 while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                     // Cancellation or pause handling
                     if (isStopped) {
+                        if (stagedBytes > 0) {
+                            randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                            stagedBytes = 0
+                        }
                         throw CancellationException("WorkManager task was stopped or cancelled")
                     }
 
-                    randomAccessFile.write(buffer, 0, bytesRead)
+                    if (stagedBytes + bytesRead > stagingBuffer.size) {
+                        if (stagedBytes > 0) {
+                            randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                            stagedBytes = 0
+                        }
+                        if (bytesRead >= stagingBuffer.size) {
+                            randomAccessFile.write(buffer, 0, bytesRead)
+                        } else {
+                            System.arraycopy(buffer, 0, stagingBuffer, 0, bytesRead)
+                            stagedBytes = bytesRead
+                        }
+                    } else {
+                        System.arraycopy(buffer, 0, stagingBuffer, stagedBytes, bytesRead)
+                        stagedBytes += bytesRead
+                    }
+
                     currentDownloaded += bytesRead
                     speedTrackerBytes += bytesRead
 
                     val now = System.currentTimeMillis()
                     val speedDuration = now - speedTrackerStart
-                    if (speedDuration >= 1000) {
+                    if (speedDuration >= 400) {
                         currentSpeed = (speedTrackerBytes * 1000L) / speedDuration
                         speedTrackerStart = now
                         speedTrackerBytes = 0L
@@ -201,6 +232,11 @@ class VideoDownloadWorker(
                             status = DownloadStatus.DOWNLOADING
                         )
                     }
+                }
+
+                if (stagedBytes > 0) {
+                    randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                    stagedBytes = 0
                 }
 
                 // Download completed

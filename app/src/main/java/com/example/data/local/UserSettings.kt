@@ -36,13 +36,13 @@ class UserSettings(context: Context) {
     private val _language = MutableStateFlow(prefs.getString(KEY_LANGUAGE, "en") ?: "en")
     val language: StateFlow<String> = _language.asStateFlow()
 
-    private val _maxConcurrentDownloads = MutableStateFlow(prefs.getInt(KEY_MAX_CONCURRENT, 2))
+    private val _maxConcurrentDownloads = MutableStateFlow(prefs.getInt(KEY_MAX_CONCURRENT, 3))
     val maxConcurrentDownloads: StateFlow<Int> = _maxConcurrentDownloads.asStateFlow()
 
     private val _downloadAcceleration = MutableStateFlow(prefs.getBoolean(KEY_ACCELERATION, true))
     val downloadAcceleration: StateFlow<Boolean> = _downloadAcceleration.asStateFlow()
 
-    private val _bufferSizeKb = MutableStateFlow(prefs.getInt(KEY_BUFFER_SIZE, 128))
+    private val _bufferSizeKb = MutableStateFlow(prefs.getInt(KEY_BUFFER_SIZE, 512))
     val bufferSizeKb: StateFlow<Int> = _bufferSizeKb.asStateFlow()
 
     private val _autoScanMedia = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SCAN_MEDIA, true))
@@ -184,8 +184,8 @@ class UserSettings(context: Context) {
     }
 
     fun setMaxConcurrentDownloads(count: Int) {
-        prefs.edit().putInt(KEY_MAX_CONCURRENT, count.coerceIn(1, 4)).apply()
-        _maxConcurrentDownloads.value = count.coerceIn(1, 4)
+        prefs.edit().putInt(KEY_MAX_CONCURRENT, count.coerceIn(1, 6)).apply()
+        _maxConcurrentDownloads.value = count.coerceIn(1, 6)
     }
 
     fun setDownloadAcceleration(enabled: Boolean) {
@@ -194,8 +194,8 @@ class UserSettings(context: Context) {
     }
 
     fun setBufferSizeKb(sizeKb: Int) {
-        prefs.edit().putInt(KEY_BUFFER_SIZE, sizeKb.coerceIn(32, 512)).apply()
-        _bufferSizeKb.value = sizeKb.coerceIn(32, 512)
+        prefs.edit().putInt(KEY_BUFFER_SIZE, sizeKb.coerceIn(128, 1024)).apply()
+        _bufferSizeKb.value = sizeKb.coerceIn(128, 1024)
     }
 
     fun setAutoScanMedia(enabled: Boolean) {

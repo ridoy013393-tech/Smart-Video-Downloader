@@ -1,16 +1,19 @@
 package com.example.data.downloader
 
 import android.content.Context
-import com.example.data.remote.CentralApiConfig
 import com.example.data.local.UserSettings
+import com.example.data.remote.CentralApiConfig
 import kotlinx.coroutines.*
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -18,17 +21,19 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * High-Performance Smart Multi-Thread Downloader Engine
+ * Turbo High-Performance Smart Multi-Thread Downloader Engine
  *
- * Solves speed throttling, connection drops, and stalled downloads by:
- * 1. Concurrently requesting 4 to 8 parallel byte ranges on separate TCP sockets,
- *    bypassing single-connection CDN bandwidth limiters and utilizing full Wi-Fi capacity.
- * 2. Segment-level auto-resume: If any thread encounters a transient network hiccup,
- *    it automatically reconnects and resumes from the exact byte reached without aborting other threads.
- * 3. Dynamic Work-Stealing: When a fast thread finishes its segment, it dynamically splits
- *    the largest unfinished segment of a slower thread, maintaining 100% thread saturation until the last byte.
- * 4. High-throughput 256KB-512KB memory buffers with zero unnecessary allocations.
- * 5. Continuous single-stream fallback when Range requests are not supported (no 6MB socket resets).
+ * Maximizes download speed on mobile & Wi-Fi networks by:
+ * 1. Dedicated parallel HTTP/1.1 TCP sockets (2 to 8 concurrent streams) via expanded
+ *    OkHttp Dispatcher (32 requests/host) to bypass HTTP/2 single-socket multiplexing
+ *    and per-connection CDN bandwidth throttling.
+ * 2. True Dynamic Work-Stealing: When any thread finishes its byte range early, it splits
+ *    the largest remaining unfinished segment in half, keeping all sockets saturated until
+ *    the final chunk.
+ * 3. High-Throughput Buffered Flash I/O: Stages socket reads into 256KB-512KB memory blocks
+ *    before writing to RandomAccessFile, reducing storage syscalls by ~50x.
+ * 4. Pre-allocated file sizing on fresh starts to avoid filesystem lock contention.
+ * 5. Smart 403/400 header fallback (Platform -> Clean -> Mobile UA) during both probe & transfer.
  */
 class SmartMultiThreadDownloader(
     private val context: Context,
@@ -36,10 +41,29 @@ class SmartMultiThreadDownloader(
     private val userSettings: UserSettings
 ) {
 
+    // Dedicated HTTP/1.1 client so each parallel range thread opens an independent TCP socket
+    // instead of sharing a single multiplexed HTTP/2 connection that CDNs can bandwidth-cap.
+    private val multiSocketClient: OkHttpClient by lazy {
+        val turboDispatcher = Dispatcher().apply {
+            maxRequests = 128
+            maxRequestsPerHost = 32
+        }
+        okHttpClient.newBuilder()
+            .dispatcher(turboDispatcher)
+            .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     data class ProbeResult(
         val totalLength: Long,
         val supportsRange: Boolean,
-        val effectiveUrl: String
+        val effectiveUrl: String,
+        val preferCleanHeaders: Boolean = false
     )
 
     data class DownloadMetrics(
@@ -51,19 +75,42 @@ class SmartMultiThreadDownloader(
     )
 
     /**
-     * Probes the server with HTTP HEAD/Range to determine Range capabilities and Content-Length
+     * Probes the server with Range: bytes=0-0 (and clean header fallback on 403/400)
+     * to determine Range capabilities, Content-Length, and final redirected CDN URL.
      */
     fun probeServer(url: String, originalPlatformUrl: String? = null): ProbeResult {
         val platformHeaders = CentralApiConfig.getPlatformHeaders(url, originalPlatformUrl)
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .header("Accept-Encoding", "identity")
-            .header("Accept", "*/*")
-            .header("Range", "bytes=0-0")
-        platformHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
+
+        fun executeProbe(headers: Map<String, String>): okhttp3.Response {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept-Encoding", "identity")
+                .header("Accept", "*/*")
+                .header("Range", "bytes=0-0")
+            headers.forEach { (k, v) -> req.header(k, v) }
+            return okHttpClient.newCall(req.build()).execute()
+        }
 
         return try {
-            val response = okHttpClient.newCall(requestBuilder.build()).execute()
+            var usedClean = false
+            var response = executeProbe(platformHeaders)
+
+            if (response.code == 403 || response.code == 400) {
+                response.close()
+                usedClean = true
+                response = executeProbe(CentralApiConfig.getCleanHeaders())
+
+                if (response.code == 403 || response.code == 400) {
+                    response.close()
+                    response = executeProbe(
+                        mapOf(
+                            "User-Agent" to "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+                            "Accept" to "*/*"
+                        )
+                    )
+                }
+            }
+
             val code = response.code
             val acceptRanges = response.header("Accept-Ranges")
             val contentRange = response.header("Content-Range")
@@ -81,6 +128,9 @@ class SmartMultiThreadDownloader(
                         total = parts[1].trim().toLongOrNull() ?: 0L
                     }
                 }
+                if (total <= 0L && contentLength > 1L) {
+                    total = contentLength
+                }
             } else if (code == 200) {
                 rangeSupported = acceptRanges?.contains("bytes", ignoreCase = true) == true
                 total = contentLength
@@ -90,54 +140,98 @@ class SmartMultiThreadDownloader(
             ProbeResult(
                 totalLength = total,
                 supportsRange = rangeSupported,
-                effectiveUrl = finalEffectiveUrl
+                effectiveUrl = finalEffectiveUrl,
+                preferCleanHeaders = usedClean
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ProbeResult(
                 totalLength = 0L,
                 supportsRange = false,
-                effectiveUrl = url
+                effectiveUrl = url,
+                preferCleanHeaders = false
             )
         }
     }
 
     /**
-     * Calculates optimal number of concurrent threads.
-     * Keeps concurrent connections conservative (1 to 3) to prevent CDN 403 Forbidden blocking
-     * while achieving maximum sustained TCP bandwidth.
+     * Scales concurrent TCP sockets aggressively based on file size (up to 8 parallel sockets)
+     * when Turbo Download Acceleration is enabled.
      */
     fun calculateOptimalThreads(sizeBytes: Long): Int {
         if (!userSettings.downloadAcceleration.value) return 1
         return when {
-            sizeBytes >= 25 * 1024 * 1024L -> 3 // Large files (>25MB) -> 3 parallel streams
-            sizeBytes >= 6 * 1024 * 1024L -> 2  // Medium files (6-25MB) -> 2 parallel streams
-            else -> 1                           // Small files (<6MB) -> 1 stream
+            sizeBytes >= 20 * 1024 * 1024L -> 8 // >= 20 MB -> 8 parallel sockets
+            sizeBytes >= 6 * 1024 * 1024L -> 6  // 6-20 MB -> 6 parallel sockets
+            sizeBytes >= 1 * 1024 * 1024L -> 4  // 1-6 MB  -> 4 parallel sockets
+            sizeBytes >= 256 * 1024L -> 2       // 256KB-1MB -> 2 parallel sockets
+            else -> 1
         }
     }
 
     /**
-     * Internal representation of an actively tracked download segment
+     * Race-free segment tracker supporting atomic work-stealing between fast & slow sockets.
      */
     private class DownloadSegment(
         val segmentId: Int,
-        val startByte: Long,
-        val endByte: Long,
-        val currentOffset: AtomicLong = AtomicLong(startByte),
-        val isCompleted: AtomicBoolean = AtomicBoolean(false)
+        startByte: Long,
+        initialEndByte: Long
     ) {
-        val totalBytes: Long get() = max(0L, endByte - startByte + 1)
-        val remainingBytes: Long get() = max(0L, endByte - currentOffset.get() + 1)
+        @Volatile
+        var nextWriteOffset: Long = startByte
+            private set
+
+        @Volatile
+        var endByte: Long = initialEndByte
+            private set
+
+        val isCompleted = AtomicBoolean(false)
+
+        @Synchronized
+        fun getSnapshotStartAndEnd(): Pair<Long, Long> = nextWriteOffset to endByte
+
+        @Synchronized
+        fun getRemainingBytes(): Long = max(0L, endByte - nextWriteOffset + 1L)
+
+        /**
+         * Atomically reserves up to [wantedBytes] from the current offset before disk write.
+         * Guarantees stolen tail bytes can never be overwritten by the original thread.
+         */
+        @Synchronized
+        fun claimWriteRange(wantedBytes: Int): Pair<Long, Int> {
+            val avail = endByte - nextWriteOffset + 1L
+            if (avail <= 0L) return nextWriteOffset to 0
+            val toWrite = min(wantedBytes.toLong(), avail).toInt()
+            val writeStart = nextWriteOffset
+            nextWriteOffset += toWrite
+            return writeStart to toWrite
+        }
+
+        /**
+         * Splits the remaining tail of this segment in half if >= 1 MB remains.
+         */
+        @Synchronized
+        fun tryStealHalf(newSegmentId: Int): DownloadSegment? {
+            if (isCompleted.get()) return null
+            val avail = endByte - nextWriteOffset + 1L
+            if (avail < 1024L * 1024L) return null // Keep at least 1MB to justify new socket
+            val stealStart = nextWriteOffset + (avail / 2L)
+            val stolenEnd = endByte
+            if (stealStart > stolenEnd) return null
+            endByte = stealStart - 1L
+            return DownloadSegment(newSegmentId, stealStart, stolenEnd)
+        }
     }
 
     /**
-     * Performs a high-speed multi-threaded accelerated download using dynamic byte ranges.
-     * Supports clean downloads and resuming from startOffset.
+     * Performs a high-speed multi-threaded accelerated download with dynamic work-stealing.
      */
     suspend fun downloadParallel(
         url: String,
         targetFile: File,
         totalBytes: Long,
         startOffset: Long = 0L,
+        originalPlatformUrl: String? = null,
+        preferCleanHeaders: Boolean = false,
         onProgress: (DownloadMetrics) -> Unit
     ) = withContext(Dispatchers.IO) {
         val remainingBytes = totalBytes - startOffset
@@ -151,23 +245,33 @@ class SmartMultiThreadDownloader(
                 initialOffset = startOffset,
                 totalBytes = totalBytes,
                 supportsRange = true,
+                originalPlatformUrl = originalPlatformUrl,
+                preferCleanHeaders = preferCleanHeaders,
                 onProgress = onProgress
             )
             return@withContext
         }
 
+        // Pre-allocate destination file once to eliminate filesystem extent locking across threads
+        if (startOffset == 0L && totalBytes > 0L) {
+            try {
+                RandomAccessFile(targetFile, "rw").use { it.setLength(totalBytes) }
+            } catch (_: Exception) {
+                // Non-fatal if filesystem doesn't support pre-allocation
+            }
+        }
+
         val globalDownloadedBytes = AtomicLong(startOffset)
         val speedCalculator = RollingSpeedCalculator()
+        val lastUiTime = AtomicLong(System.currentTimeMillis())
 
-        var lastUiTime = System.currentTimeMillis()
-
-        val progressCallback: (Int) -> Unit = { bytesRead ->
-            val currentTotal = globalDownloadedBytes.addAndGet(bytesRead.toLong())
-            speedCalculator.addBytes(bytesRead.toLong())
+        val progressCallback: (Int) -> Unit = { bytesDelta ->
+            val currentTotal = globalDownloadedBytes.addAndGet(bytesDelta.toLong())
+            speedCalculator.addBytes(bytesDelta.toLong())
 
             val now = System.currentTimeMillis()
-            if (now - lastUiTime >= 250) {
-                lastUiTime = now
+            val prev = lastUiTime.get()
+            if (now - prev >= 200 && lastUiTime.compareAndSet(prev, now)) {
                 val speed = speedCalculator.getCurrentSpeedBytesPerSec()
                 val percent = if (totalBytes > 0) ((currentTotal * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
                 val eta = if (speed > 0 && totalBytes > currentTotal) {
@@ -186,27 +290,52 @@ class SmartMultiThreadDownloader(
             }
         }
 
-        // Divide un-downloaded portion into non-overlapping segments
+        // Divide un-downloaded portion into initial segments
         val partSize = remainingBytes / numThreads
-        val initialSegments = (0 until numThreads).map { i ->
+        val activeSegments = CopyOnWriteArrayList<DownloadSegment>()
+        val nextSegmentId = AtomicInteger(numThreads)
+
+        for (i in 0 until numThreads) {
             val segStart = startOffset + (i * partSize)
             val segEnd = if (i == numThreads - 1) totalBytes - 1 else startOffset + ((i + 1) * partSize) - 1
-            DownloadSegment(i, segStart, segEnd)
+            activeSegments.add(DownloadSegment(i, segStart, segEnd))
         }
 
-        val bufferSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(128 * 1024, 512 * 1024)
+        val writeBatchSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(256 * 1024, 512 * 1024)
 
         coroutineScope {
-            val jobs = initialSegments.map { segment ->
+            val jobs = activeSegments.indices.map { workerIndex ->
                 launch(Dispatchers.IO) {
-                    downloadSingleSegmentWithRetry(
-                        url = url,
-                        targetFile = targetFile,
-                        segment = segment,
-                        bufferSize = bufferSize,
-                        onBytesReceived = progressCallback
-                    )
-                    segment.isCompleted.set(true)
+                    var currentSegment: DownloadSegment? = activeSegments[workerIndex]
+                    while (currentSegment != null && isActive) {
+                        try {
+                            downloadSingleSegmentWithRetry(
+                                url = url,
+                                targetFile = targetFile,
+                                segment = currentSegment,
+                                writeBatchSize = writeBatchSize,
+                                originalPlatformUrl = originalPlatformUrl,
+                                preferCleanHeaders = preferCleanHeaders,
+                                onBytesReceived = progressCallback
+                            )
+                        } finally {
+                            currentSegment.isCompleted.set(true)
+                        }
+
+                        // Dynamic Work-Stealing: Find the segment with the largest remaining bytes and split it
+                        var stolen: DownloadSegment? = null
+                        val donor = activeSegments
+                            .filter { !it.isCompleted.get() }
+                            .maxByOrNull { it.getRemainingBytes() }
+
+                        if (donor != null && donor.getRemainingBytes() >= 1024L * 1024L) {
+                            stolen = donor.tryStealHalf(nextSegmentId.getAndIncrement())
+                            if (stolen != null) {
+                                activeSegments.add(stolen)
+                            }
+                        }
+                        currentSegment = stolen
+                    }
                 }
             }
             jobs.joinAll()
@@ -226,95 +355,153 @@ class SmartMultiThreadDownloader(
     }
 
     /**
-     * Downloads an individual segment with transparent per-thread auto-retry on network disconnects.
+     * Downloads a single segment using staged 256KB-512KB flash writes and per-socket auto-retry.
      */
     private suspend fun downloadSingleSegmentWithRetry(
         url: String,
         targetFile: File,
         segment: DownloadSegment,
-        bufferSize: Int,
+        writeBatchSize: Int,
+        originalPlatformUrl: String?,
+        preferCleanHeaders: Boolean,
         onBytesReceived: (Int) -> Unit
     ) = withContext(Dispatchers.IO) {
         val maxRetries = 3
         var retryCount = 0
+        var useClean = preferCleanHeaders
 
-        while (segment.remainingBytes > 0 && isActive) {
-            val currentStart = segment.currentOffset.get()
-            val endByte = segment.endByte
+        while (segment.getRemainingBytes() > 0 && isActive) {
+            val (currentStart, endByte) = segment.getSnapshotStartAndEnd()
             if (currentStart > endByte) break
 
             try {
-                val platformHeaders = CentralApiConfig.getPlatformHeaders(url)
+                val headers = if (useClean) {
+                    CentralApiConfig.getCleanHeaders()
+                } else {
+                    CentralApiConfig.getPlatformHeaders(url, originalPlatformUrl)
+                }
+
                 val reqBuilder = Request.Builder()
                     .url(url)
                     .header("Range", "bytes=$currentStart-$endByte")
                     .header("Accept-Encoding", "identity")
                     .header("Accept", "*/*")
-                platformHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-                val response = okHttpClient.newCall(reqBuilder.build()).execute()
+                val response = multiSocketClient.newCall(reqBuilder.build()).execute()
                 val code = response.code
+
+                if ((code == 403 || code == 400) && !useClean) {
+                    response.close()
+                    useClean = true
+                    continue
+                }
 
                 if (code != 206 && code != 200) {
                     response.close()
-                    if (code == 403 || code == 416 || code == 401) {
+                    if (code == 403 || code == 416 || code == 401 || code == 429) {
                         throw IllegalStateException("Range part failed with HTTP $code")
                     }
                     retryCount++
                     if (retryCount >= maxRetries) {
                         throw IllegalStateException("Range part failed with HTTP $code after $retryCount retries")
                     }
-                    delay(300L * retryCount)
+                    delay(250L * retryCount)
                     continue
                 }
 
                 val body = response.body ?: throw IllegalStateException("Empty body on range part")
-                val stream: InputStream = BufferedInputStream(body.byteStream(), bufferSize)
+                val stream: InputStream = body.byteStream()
                 val raf = RandomAccessFile(targetFile, "rw")
                 raf.seek(currentStart)
 
-                val buffer = ByteArray(bufferSize)
-                var bytesRead: Int
+                val stagingBuffer = ByteArray(writeBatchSize)
+                var stagedBytes = 0
+                var pendingProgressBytes = 0
+                var lastReportTime = System.currentTimeMillis()
+                var segmentFullyDone = false
 
                 try {
-                    while (isActive) {
-                        val needed = (endByte - segment.currentOffset.get() + 1).coerceAtLeast(0L)
-                        if (needed <= 0) break
+                    while (isActive && !segmentFullyDone) {
+                        val remaining = segment.getRemainingBytes()
+                        if (remaining <= 0L) {
+                            segmentFullyDone = true
+                            break
+                        }
 
-                        val toRead = min(buffer.size.toLong(), needed).toInt()
-                        bytesRead = stream.read(buffer, 0, toRead)
-                        if (bytesRead == -1) break
+                        val maxReadable = min(
+                            (stagingBuffer.size - stagedBytes).toLong(),
+                            remaining
+                        ).toInt().coerceAtLeast(0)
 
-                        raf.write(buffer, 0, bytesRead)
-                        segment.currentOffset.addAndGet(bytesRead.toLong())
-                        onBytesReceived(bytesRead)
-                        retryCount = 0 // Reset retry counter on successful read
+                        if (maxReadable > 0) {
+                            val readNow = stream.read(stagingBuffer, stagedBytes, min(65536, maxReadable))
+                            if (readNow == -1) {
+                                segmentFullyDone = true
+                            } else if (readNow > 0) {
+                                stagedBytes += readNow
+                                pendingProgressBytes += readNow
+                                retryCount = 0
+
+                                val now = System.currentTimeMillis()
+                                if (pendingProgressBytes >= 65536 || now - lastReportTime >= 150) {
+                                    onBytesReceived(pendingProgressBytes)
+                                    pendingProgressBytes = 0
+                                    lastReportTime = now
+                                }
+                            }
+                        }
+
+                        val shouldFlush = stagedBytes >= writeBatchSize ||
+                                segmentFullyDone ||
+                                stagedBytes >= segment.getRemainingBytes()
+
+                        if (shouldFlush && stagedBytes > 0) {
+                            val (writeStart, toWrite) = segment.claimWriteRange(stagedBytes)
+                            if (toWrite <= 0) {
+                                // Tail was stolen by another faster worker
+                                segmentFullyDone = true
+                            } else {
+                                raf.seek(writeStart)
+                                raf.write(stagingBuffer, 0, toWrite)
+                                if (toWrite < stagedBytes) {
+                                    segmentFullyDone = true
+                                }
+                            }
+                            stagedBytes = 0
+                        }
+                    }
+
+                    if (pendingProgressBytes > 0) {
+                        onBytesReceived(pendingProgressBytes)
                     }
                 } finally {
-                    try { raf.close() } catch (ignored: Exception) {}
-                    try { stream.close() } catch (ignored: Exception) {}
+                    try { raf.close() } catch (_: Exception) {}
+                    try { stream.close() } catch (_: Exception) {}
                     response.close()
                 }
 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (e.message?.contains("HTTP 403") == true || e.message?.contains("HTTP 416") == true) {
+                if (e.message?.contains("HTTP 403") == true ||
+                    e.message?.contains("HTTP 416") == true ||
+                    e.message?.contains("HTTP 429") == true
+                ) {
                     throw e
                 }
                 retryCount++
                 if (retryCount >= maxRetries) {
                     throw e
                 }
-                delay(400L * retryCount)
+                delay(300L * retryCount)
             }
         }
     }
 
     /**
-     * Continuous Single-Stream Download for non-Range servers or low-overhead files.
-     * Uses a single persistent keep-alive connection with high-throughput 256KB buffer,
-     * maintaining maximum TCP window scaling without any chunking disconnections.
+     * Continuous Single-Stream Download for non-Range servers or small files.
+     * Uses staged 256KB-512KB flash writes to avoid slow small-write syscalls.
      */
     suspend fun downloadContinuousStream(
         url: String,
@@ -322,14 +509,20 @@ class SmartMultiThreadDownloader(
         initialOffset: Long = 0L,
         totalBytes: Long = 0L,
         supportsRange: Boolean = false,
+        originalPlatformUrl: String? = null,
+        preferCleanHeaders: Boolean = false,
         onProgress: (DownloadMetrics) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val platformHeaders = CentralApiConfig.getPlatformHeaders(url)
+        val headers = if (preferCleanHeaders) {
+            CentralApiConfig.getCleanHeaders()
+        } else {
+            CentralApiConfig.getPlatformHeaders(url, originalPlatformUrl)
+        }
         val requestBuilder = Request.Builder()
             .url(url)
             .header("Accept-Encoding", "identity")
             .header("Accept", "*/*")
-        platformHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
+        headers.forEach { (k, v) -> requestBuilder.header(k, v) }
 
         var useOffset = initialOffset
         if (useOffset > 0 && supportsRange) {
@@ -346,11 +539,10 @@ class SmartMultiThreadDownloader(
                 .url(url)
                 .header("Accept-Encoding", "identity")
                 .header("Accept", "*/*")
-            platformHeaders.forEach { (k, v) -> freshBuilder.header(k, v) }
+            headers.forEach { (k, v) -> freshBuilder.header(k, v) }
             currentResponse = okHttpClient.newCall(freshBuilder.build()).execute()
         }
 
-        // If 403 or 400, retry with clean headers without Referer (many CDNs block external referrers)
         if (currentResponse.code == 403 || currentResponse.code == 400) {
             currentResponse.close()
             val cleanBuilder = Request.Builder()
@@ -358,15 +550,20 @@ class SmartMultiThreadDownloader(
                 .header("Accept-Encoding", "identity")
                 .header("Accept", "*/*")
             CentralApiConfig.getCleanHeaders().forEach { (k, v) -> cleanBuilder.header(k, v) }
+            if (useOffset > 0 && supportsRange) {
+                cleanBuilder.header("Range", "bytes=$useOffset-")
+            }
             currentResponse = okHttpClient.newCall(cleanBuilder.build()).execute()
 
-            // If still 403, retry with mobile User-Agent
             if (currentResponse.code == 403 || currentResponse.code == 400) {
                 currentResponse.close()
                 val mobileBuilder = Request.Builder()
                     .url(url)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
                     .header("Accept", "*/*")
+                if (useOffset > 0 && supportsRange) {
+                    mobileBuilder.header("Range", "bytes=$useOffset-")
+                }
                 currentResponse = okHttpClient.newCall(mobileBuilder.build()).execute()
             }
         }
@@ -387,8 +584,8 @@ class SmartMultiThreadDownloader(
             else -> 0L
         }
 
-        val bufferSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(128 * 1024, 512 * 1024)
-        val inputStream: InputStream = BufferedInputStream(body.byteStream(), bufferSize)
+        val writeBatchSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(256 * 1024, 512 * 1024)
+        val inputStream: InputStream = body.byteStream()
         val randomAccessFile = RandomAccessFile(targetFile, "rw")
 
         if (useOffset > 0 && code == 206) {
@@ -397,50 +594,70 @@ class SmartMultiThreadDownloader(
             randomAccessFile.setLength(0)
         }
 
-        val buffer = ByteArray(bufferSize)
-        var bytesRead: Int
+        val stagingBuffer = ByteArray(writeBatchSize)
+        var stagedBytes = 0
         var currentDownloaded = useOffset
 
         val speedCalculator = RollingSpeedCalculator()
         var lastUiTime = System.currentTimeMillis()
 
         try {
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+            while (true) {
                 if (!isActive) {
                     throw CancellationException("Continuous download cancelled")
                 }
 
-                randomAccessFile.write(buffer, 0, bytesRead)
-                currentDownloaded += bytesRead
-                speedCalculator.addBytes(bytesRead.toLong())
+                val readNow = inputStream.read(
+                    stagingBuffer,
+                    stagedBytes,
+                    min(65536, stagingBuffer.size - stagedBytes)
+                )
 
-                val now = System.currentTimeMillis()
-                if (now - lastUiTime >= 250) {
-                    lastUiTime = now
-                    val speed = speedCalculator.getCurrentSpeedBytesPerSec()
-                    val percent = if (finalTotal > 0) ((currentDownloaded * 100) / finalTotal).toInt().coerceIn(0, 100) else 0
-                    val eta = if (speed > 0 && finalTotal > currentDownloaded) {
-                        (finalTotal - currentDownloaded) / speed
-                    } else 0L
+                if (readNow == -1) {
+                    if (stagedBytes > 0) {
+                        randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                        stagedBytes = 0
+                    }
+                    break
+                }
 
-                    onProgress(
-                        DownloadMetrics(
-                            downloadedBytes = currentDownloaded,
-                            totalBytes = finalTotal,
-                            speedBytesPerSec = speed,
-                            percent = percent,
-                            remainingSeconds = eta
+                if (readNow > 0) {
+                    stagedBytes += readNow
+                    currentDownloaded += readNow
+                    speedCalculator.addBytes(readNow.toLong())
+
+                    if (stagedBytes >= writeBatchSize) {
+                        randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                        stagedBytes = 0
+                    }
+
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiTime >= 200) {
+                        lastUiTime = now
+                        val speed = speedCalculator.getCurrentSpeedBytesPerSec()
+                        val percent = if (finalTotal > 0) ((currentDownloaded * 100) / finalTotal).toInt().coerceIn(0, 100) else 0
+                        val eta = if (speed > 0 && finalTotal > currentDownloaded) {
+                            (finalTotal - currentDownloaded) / speed
+                        } else 0L
+
+                        onProgress(
+                            DownloadMetrics(
+                                downloadedBytes = currentDownloaded,
+                                totalBytes = finalTotal,
+                                speedBytesPerSec = speed,
+                                percent = percent,
+                                remainingSeconds = eta
+                            )
                         )
-                    )
+                    }
                 }
             }
         } finally {
-            try { randomAccessFile.close() } catch (ignored: Exception) {}
-            try { inputStream.close() } catch (ignored: Exception) {}
+            try { randomAccessFile.close() } catch (_: Exception) {}
+            try { inputStream.close() } catch (_: Exception) {}
             response.close()
         }
 
-        // Final 100% notification
         onProgress(
             DownloadMetrics(
                 downloadedBytes = currentDownloaded,

@@ -1,0 +1,92 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare Debug Keystore
+        run: |
+          if [ -f "debug.keystore.base64" ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64"
+          elif [ ! -f "debug.keystore" ]; then
+            keytool -genkey -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated fallback debug.keystore"
+          fi
+
+      - name: Prepare Environment Config
+        run: |
+          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+            cp .env.example .env
+          fi
+          chmod +x ./gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare Downloadable APK File
+        id: apk_info
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.3.0")
+          SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          OUT_DIR="apk-release"
+          mkdir -p "$OUT_DIR"
+          OUT_APK="$OUT_DIR/SmartVideoDownloader-v${VERSION_NAME}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_APK"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartVideoDownloader-APK
+          path: ${{ steps.apk_info.outputs.apk_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.apk_info.outputs.version }}
+          name: Smart Video Downloader v${{ steps.apk_info.outputs.version }}
+          body: |
+            ## Smart Video Downloader v${{ steps.apk_info.outputs.version }}
+            - Turbo 8-Thread Accelerated Download Engine (Dynamic Work-Stealing + Buffered Flash I/O)
+            - Android 14 (API 34) & Android 7.0+ Universal Compatibility
+            - DeepSeek-v3 AI Summary, Smart Title Cleaner, Pollinations AI Cover Art, TikTok HD & Telegram Bot
+
+            Download the `.apk` file below and install it directly on your Android device.
+          files: ${{ steps.apk_info.outputs.apk_path }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

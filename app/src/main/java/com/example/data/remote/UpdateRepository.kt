@@ -20,9 +20,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
 class UpdateRepository(
@@ -198,7 +200,7 @@ class UpdateRepository(
         emit(UpdateDownloadState.Downloading(0, 0, 0, "0 KB/s"))
 
         var inputStream: InputStream? = null
-        var outputStream: FileOutputStream? = null
+        var outputStream: OutputStream? = null
 
         try {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -227,9 +229,9 @@ class UpdateRepository(
 
             val totalBytes = body.contentLength()
             inputStream = body.byteStream()
-            outputStream = FileOutputStream(destinationFile)
+            outputStream = BufferedOutputStream(FileOutputStream(destinationFile), 256 * 1024)
 
-            val buffer = ByteArray(8192)
+            val buffer = ByteArray(128 * 1024)
             var bytesRead: Int
             var totalBytesRead = 0L
             var lastEmitTime = System.currentTimeMillis()

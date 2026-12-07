@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -73,13 +74,19 @@ class DownloadManagerRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Dedicated high-throughput OkHttpClient with optimized connection pooling
+    // Dedicated high-throughput OkHttpClient with expanded Dispatcher & connection pooling
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 128
+                maxRequestsPerHost = 32
+            }
+        )
+        .connectionPool(ConnectionPool(64, 5, TimeUnit.MINUTES))
         .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -380,7 +387,7 @@ class DownloadManagerRepository(
     fun scheduleQueueCheck() {
         scope.launch {
             queueMutex.withLock {
-                val maxConcurrent = userSettings.maxConcurrentDownloads.value.coerceIn(1, 4)
+                val maxConcurrent = userSettings.maxConcurrentDownloads.value.coerceIn(1, 6)
                 val currentlyActive = activeJobs.size
                 val queueItems = downloadDao.getQueueDownloadsOnce()
                 val pendingItems = queueItems.filter { it.status == DownloadStatus.PENDING }
@@ -536,7 +543,7 @@ class DownloadManagerRepository(
 
                 val useParallel = userSettings.downloadAcceleration.value &&
                         probeResult.supportsRange &&
-                        probeResult.totalLength > 4 * 1024 * 1024L // > 4MB accelerates with multi-threading
+                        probeResult.totalLength > 256 * 1024L // >= 256KB accelerates with multi-threading
 
                 if (useParallel) {
                     try {
@@ -545,7 +552,8 @@ class DownloadManagerRepository(
                             entity = currentEntity.copy(downloadUrl = effectiveUrl),
                             targetFile = targetFile,
                             totalBytes = probeResult.totalLength,
-                            startOffset = downloadedBytes
+                            startOffset = downloadedBytes,
+                            preferCleanHeaders = probeResult.preferCleanHeaders
                         )
                         success = true
                     } catch (e: CancellationException) {
@@ -724,7 +732,12 @@ class DownloadManagerRepository(
             // Concurrently download Video Stream and Audio Stream
             coroutineScope {
                 val videoDeferred = async {
-                    downloadStreamAccelerated(videoProbe.effectiveUrl, tempVideo, videoProbe) { bytesRead ->
+                    downloadStreamAccelerated(
+                        url = videoProbe.effectiveUrl,
+                        targetFile = tempVideo,
+                        probe = videoProbe,
+                        originalPlatformUrl = entity.originalVideoUrl
+                    ) { bytesRead ->
                         videoBytesDownloaded.addAndGet(bytesRead.toLong())
                         speedCalc.addBytes(bytesRead.toLong())
                         updateProgressCallback()
@@ -804,20 +817,23 @@ class DownloadManagerRepository(
         url: String,
         targetFile: File,
         probe: SmartMultiThreadDownloader.ProbeResult,
+        originalPlatformUrl: String? = null,
         onBytesRead: (Int) -> Unit
     ) = withContext(Dispatchers.IO) {
         val totalBytes = probe.totalLength
         val supportsRange = probe.supportsRange
 
-        // Multi-threaded parallel chunking with Range support
-        if (supportsRange && totalBytes > 4 * 1024 * 1024L && userSettings.downloadAcceleration.value) {
+        // Multi-threaded parallel chunking with Range support (>= 256KB)
+        if (supportsRange && totalBytes > 256 * 1024L && userSettings.downloadAcceleration.value) {
             try {
                 var lastProgress = 0L
                 smartDownloader.downloadParallel(
                     url = url,
                     targetFile = targetFile,
                     totalBytes = totalBytes,
-                    startOffset = 0L
+                    startOffset = 0L,
+                    originalPlatformUrl = originalPlatformUrl,
+                    preferCleanHeaders = probe.preferCleanHeaders
                 ) { metrics ->
                     val delta = (metrics.downloadedBytes - lastProgress).coerceAtLeast(0L)
                     if (delta > 0) {
@@ -828,13 +844,13 @@ class DownloadManagerRepository(
                 return@withContext
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Fallback to direct continuous stream below
             }
         }
 
-        // Direct Stream Fallback with high-throughput 256KB buffer
-        downloadStreamDirectly(url, targetFile, null) { bytesRead ->
+        // Direct Stream Fallback with high-throughput staged flash I/O
+        downloadStreamDirectly(url, targetFile, originalPlatformUrl) { bytesRead ->
             onBytesRead(bytesRead)
         }
     }
@@ -882,25 +898,43 @@ class DownloadManagerRepository(
         }
 
         val body = response.body ?: throw IllegalStateException("Empty stream body")
-        val bufferSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(128 * 1024, 512 * 1024)
-        val inputStream = java.io.BufferedInputStream(body.byteStream(), bufferSize)
+        val writeBatchSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(256 * 1024, 512 * 1024)
+        val inputStream = body.byteStream()
         val randomAccessFile = RandomAccessFile(targetFile, "rw")
         randomAccessFile.setLength(0)
 
-        val buffer = ByteArray(bufferSize)
-        var bytesRead: Int
+        val stagingBuffer = ByteArray(writeBatchSize)
+        var stagedBytes = 0
 
         try {
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+            while (true) {
                 if (!coroutineContext.isActive) {
                     throw CancellationException("Stream download cancelled")
                 }
-                randomAccessFile.write(buffer, 0, bytesRead)
-                onBytesRead(bytesRead)
+                val readNow = inputStream.read(
+                    stagingBuffer,
+                    stagedBytes,
+                    min(65536, stagingBuffer.size - stagedBytes)
+                )
+                if (readNow == -1) {
+                    if (stagedBytes > 0) {
+                        randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                        stagedBytes = 0
+                    }
+                    break
+                }
+                if (readNow > 0) {
+                    stagedBytes += readNow
+                    onBytesRead(readNow)
+                    if (stagedBytes >= writeBatchSize) {
+                        randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                        stagedBytes = 0
+                    }
+                }
             }
         } finally {
-            try { randomAccessFile.close() } catch (ignored: Exception) {}
-            try { inputStream.close() } catch (ignored: Exception) {}
+            try { randomAccessFile.close() } catch (_: Exception) {}
+            try { inputStream.close() } catch (_: Exception) {}
             response.close()
         }
     }
@@ -913,7 +947,8 @@ class DownloadManagerRepository(
         entity: DownloadEntity,
         targetFile: File,
         totalBytes: Long,
-        startOffset: Long = 0L
+        startOffset: Long = 0L,
+        preferCleanHeaders: Boolean = false
     ) = withContext(Dispatchers.IO) {
         var lastDbUpdateTime = System.currentTimeMillis()
         var lastNotifTime = System.currentTimeMillis()
@@ -922,7 +957,9 @@ class DownloadManagerRepository(
             url = entity.downloadUrl,
             targetFile = targetFile,
             totalBytes = totalBytes,
-            startOffset = startOffset
+            startOffset = startOffset,
+            originalPlatformUrl = entity.originalVideoUrl,
+            preferCleanHeaders = preferCleanHeaders
         ) { metrics ->
             updateLiveProgress(
                 DownloadProgressInfo(
@@ -967,7 +1004,7 @@ class DownloadManagerRepository(
 
     /**
      * Single-Stream Continuous Download for non-Range servers or low-overhead files.
-     * Uses persistent keep-alive connection without artificial chunking to sustain maximum Wi-Fi bandwidth.
+     * Uses persistent keep-alive connection with staged flash I/O to sustain maximum bandwidth.
      */
     private suspend fun performSingleStreamDownload(
         downloadId: Long,
@@ -984,7 +1021,9 @@ class DownloadManagerRepository(
             targetFile = targetFile,
             initialOffset = initialOffset,
             totalBytes = probeResult.totalLength,
-            supportsRange = probeResult.supportsRange
+            supportsRange = probeResult.supportsRange,
+            originalPlatformUrl = entity.originalVideoUrl,
+            preferCleanHeaders = probeResult.preferCleanHeaders
         ) { metrics ->
             updateLiveProgress(
                 DownloadProgressInfo(
@@ -1523,6 +1562,6 @@ class RollingSpeedCalculator(private val windowDurationMs: Long = 1200L) {
 
         if (validCount == 0 || totalBytes == 0L) return 0L
         val timeSpan = max(1L, now - oldestTime)
-        return (totalBytes * 1000L) / max(timeSpan, 350L)
+        return (totalBytes * 1000L) / max(timeSpan, 200L)
     }
 }

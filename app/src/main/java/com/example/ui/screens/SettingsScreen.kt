@@ -29,10 +29,12 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Wifi
@@ -77,6 +79,7 @@ import com.example.ui.theme.ElegantLavender
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
+import com.example.util.AppConfig
 import com.example.util.FileUtils
 
 /**
@@ -104,6 +107,8 @@ fun SettingsScreen(
     val defaultVideoQuality by viewModel.defaultVideoQuality.collectAsStateWithLifecycle()
     val defaultAudioQuality by viewModel.defaultAudioQuality.collectAsStateWithLifecycle()
     val maxConcurrentDownloads by viewModel.maxConcurrentDownloads.collectAsStateWithLifecycle()
+    val downloadAcceleration by viewModel.downloadAcceleration.collectAsStateWithLifecycle()
+    val bufferSizeKb by viewModel.bufferSizeKb.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
     val showTelegramInNav by viewModel.showTelegramInNav.collectAsStateWithLifecycle()
@@ -113,9 +118,11 @@ fun SettingsScreen(
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showAudioQualityDialog by remember { mutableStateOf(false) }
     var showConcurrentDialog by remember { mutableStateOf(false) }
+    var showBufferSizeDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     val downloadDirectory = remember { FileUtils.getDownloadDirectory(context).absolutePath }
+    val appVersion = remember { AppConfig.getDisplayVersion(context) }
 
     Column(
         modifier = modifier
@@ -208,6 +215,27 @@ fun SettingsScreen(
                 onClick = { showConcurrentDialog = true },
                 testTag = "setting_item_concurrent"
             )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsToggleItem(
+                icon = Icons.Filled.Speed,
+                title = "Turbo 8-Thread Acceleration",
+                subtitle = "Use up to 8 parallel sockets with work-stealing for max speed",
+                checked = downloadAcceleration,
+                onCheckedChange = { viewModel.setDownloadAcceleration(it) },
+                testTag = "setting_toggle_turbo_acceleration"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.Memory,
+                title = "Write Buffer Size",
+                subtitle = "$bufferSizeKb KB (Larger buffer boosts high-speed writes)",
+                onClick = { showBufferSizeDialog = true },
+                testTag = "setting_item_buffer_size"
+            )
         }
 
         // ==========================================
@@ -298,7 +326,7 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.Info,
                 title = "About Smart Video Downloader",
-                subtitle = "Version 1.0.0 • Tap to view developer info & details",
+                subtitle = "Version $appVersion • Tap to view developer info & details",
                 onClick = onNavigateToAbout,
                 testTag = "setting_item_about"
             )
@@ -425,7 +453,7 @@ fun SettingsScreen(
 
     // 4. Concurrent Downloads Dialog
     if (showConcurrentDialog) {
-        val options = listOf(1, 2, 3, 4)
+        val options = listOf(1, 2, 3, 4, 5, 6)
         AlertDialog(
             onDismissRequest = { showConcurrentDialog = false },
             title = { Text("Simultaneous Downloads", color = ElegantTextPrimary) },
@@ -445,6 +473,36 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showConcurrentDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 4b. Write Buffer Size Dialog
+    if (showBufferSizeDialog) {
+        val bufferOptions = listOf(256, 512, 1024)
+        AlertDialog(
+            onDismissRequest = { showBufferSizeDialog = false },
+            title = { Text("Write Buffer Size", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    bufferOptions.forEach { sizeKb ->
+                        val label = if (sizeKb == 512) "$sizeKb KB (Recommended)" else "$sizeKb KB"
+                        ThemeOption(
+                            title = label,
+                            selected = bufferSizeKb == sizeKb,
+                            onSelect = {
+                                viewModel.setBufferSizeKb(sizeKb)
+                                showBufferSizeDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBufferSizeDialog = false }) {
                     Text("Done", color = ElegantLavender)
                 }
             },
