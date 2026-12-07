@@ -2,8 +2,9 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.model.AppTheme
 
@@ -21,13 +23,13 @@ private val ElegantDarkColorScheme = darkColorScheme(
     primary = ElegantLavender,
     onPrimary = ElegantDeepPlum,
     primaryContainer = ElegantDeepPlum,
-    onPrimaryContainer = ElegantLavender,
-    secondary = ElegantLavender,
-    onSecondary = ElegantDeepPlum,
+    onPrimaryContainer = ElegantPlumLight,
+    secondary = AccentCyan,
+    onSecondary = Color(0xFF042030),
     secondaryContainer = ElegantPlumContainer,
     onSecondaryContainer = ElegantPlumLight,
     tertiary = ElegantSuccess,
-    onTertiary = Color(0xFF003822),
+    onTertiary = Color(0xFF022C22),
     tertiaryContainer = ElegantSuccessContainer,
     onTertiaryContainer = ElegantSuccess,
     error = ElegantError,
@@ -44,22 +46,22 @@ private val ElegantDarkColorScheme = darkColorScheme(
 )
 
 private val ElegantLightColorScheme = lightColorScheme(
-    primary = Color(0xFF6750A4),
+    primary = Color(0xFF6344D4),
     onPrimary = Color.White,
     primaryContainer = ElegantPlumLight,
-    onPrimaryContainer = Color(0xFF21005D),
-    secondary = Color(0xFF625B71),
+    onPrimaryContainer = Color(0xFF1F0C5C),
+    secondary = Color(0xFF0284C7),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE8DEF8),
-    onSecondaryContainer = Color(0xFF1D192B),
-    tertiary = Color(0xFF7D5260),
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF0C4A6E),
+    tertiary = Color(0xFF059669),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFD8E4),
-    onTertiaryContainer = Color(0xFF31111D),
-    error = Color(0xFFB3261E),
+    tertiaryContainer = Color(0xFFD1FAE5),
+    onTertiaryContainer = Color(0xFF064E3B),
+    error = Color(0xFFE11D48),
     onError = Color.White,
-    errorContainer = Color(0xFFF9DEDC),
-    onErrorContainer = Color(0xFF410E0B),
+    errorContainer = Color(0xFFFFE4E6),
+    onErrorContainer = Color(0xFF881337),
     background = LightBg,
     onBackground = LightTextPrimary,
     surface = LightSurface,
@@ -69,6 +71,14 @@ private val ElegantLightColorScheme = lightColorScheme(
     outline = LightBorder
 )
 
+val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
+
 @Composable
 fun MyApplicationTheme(
     appTheme: AppTheme = AppTheme.SYSTEM,
@@ -76,7 +86,7 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (appTheme) {
-        AppTheme.SYSTEM -> true // Default to Elegant Dark as primary theme
+        AppTheme.SYSTEM -> true
         AppTheme.DARK -> true
         AppTheme.LIGHT -> false
     }
@@ -107,6 +117,7 @@ fun MyApplicationTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = AppShapes,
         content = content
     )
 }

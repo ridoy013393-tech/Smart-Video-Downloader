@@ -17,13 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -44,10 +41,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,13 +54,13 @@ import com.example.data.local.DownloadEntity
 import com.example.data.model.DownloadProgressInfo
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MediaType
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
-import com.example.ui.theme.ElegantDarkSurface
+import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantLavender
-import com.example.ui.theme.ElegantPlumContainer
 import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
@@ -92,24 +89,29 @@ fun DownloadItemCard(
         label = "progress"
     )
 
+    val cardBorderColor = when {
+        status == DownloadStatus.DOWNLOADING -> ElegantLavender.copy(alpha = 0.35f)
+        status == DownloadStatus.FAILED -> ElegantError.copy(alpha = 0.4f)
+        else -> ElegantDarkBorder
+    }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("download_item_${entity.id}"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = ElegantDarkSurface
+            containerColor = ElegantDarkCard
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, ElegantDarkBorder)
+        border = BorderStroke(1.dp, cardBorderColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-
             // Schedule / Wi-Fi Active Badge (Compact)
             val isScheduled = entity.scheduledTime != null && entity.scheduledTime > System.currentTimeMillis()
             val isWifiWaiting = entity.resumeOnWifi
@@ -117,12 +119,12 @@ fun DownloadItemCard(
             if (isScheduled || isWifiWaiting) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ElegantDeepPlum.copy(alpha = 0.5f),
+                    color = ElegantDeepPlum.copy(alpha = 0.6f),
                     border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.3f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -135,18 +137,20 @@ fun DownloadItemCard(
                         Text(
                             text = when {
                                 isScheduled && isWifiWaiting -> {
-                                    val timeStr = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(entity.scheduledTime!!))
-                                    "Scheduled for $timeStr • Auto-resumes on Wi-Fi"
+                                    val timeStr = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault())
+                                        .format(java.util.Date(entity.scheduledTime!!))
+                                    "Scheduled $timeStr • Resumes on Wi-Fi"
                                 }
                                 isScheduled -> {
-                                    val timeStr = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(entity.scheduledTime!!))
+                                    val timeStr = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault())
+                                        .format(java.util.Date(entity.scheduledTime!!))
                                     "Scheduled to resume at $timeStr"
                                 }
-                                else -> "Waiting for Wi-Fi connection to auto-resume"
+                                else -> "Waiting for Wi-Fi connection"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = ElegantLavender,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -154,19 +158,18 @@ fun DownloadItemCard(
                 }
             }
 
-            // Top section: Thumbnail + Details (Compact & Aligned)
+            // Top section: Thumbnail + Details
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Thumbnail Box
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(ElegantDarkBg)
-                        .border(1.dp, ElegantDarkBorder, RoundedCornerShape(10.dp)),
+                        .border(1.dp, ElegantDarkBorder, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (!entity.thumbnailUrl.isNullOrBlank()) {
@@ -181,28 +184,25 @@ fun DownloadItemCard(
                             imageVector = if (entity.mediaType == MediaType.AUDIO) Icons.Filled.Audiotrack else Icons.Filled.Movie,
                             contentDescription = null,
                             tint = if (entity.mediaType == MediaType.AUDIO) ElegantSuccess else ElegantLavender,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
 
-                // Details Column
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = entity.title,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                            fontSize = 14.sp
                         ),
                         color = ElegantTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
-                    Spacer(modifier = Modifier.height(2.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -213,61 +213,75 @@ fun DownloadItemCard(
                             text = "${entity.quality} • ${entity.format.uppercase()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = ElegantTextSecondary,
-                            fontSize = 10.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
 
-                        Text(
-                            text = when {
-                                liveProgress?.isMuxing == true -> "Merging..."
-                                status == DownloadStatus.COMPLETED -> "100%"
-                                status == DownloadStatus.PAUSED -> "$percent% (Paused)"
-                                status == DownloadStatus.FAILED -> "Failed"
-                                status == DownloadStatus.PENDING -> "Waiting"
-                                else -> "$percent%"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            ),
-                            color = when {
-                                liveProgress?.isMuxing == true -> ElegantLavender
-                                status == DownloadStatus.COMPLETED -> ElegantSuccess
-                                status == DownloadStatus.FAILED -> ElegantError
-                                status == DownloadStatus.PAUSED -> ElegantTextSecondary
-                                else -> ElegantLavender
-                            }
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        val statusText = when {
+                            liveProgress?.isMuxing == true -> "Merging..."
+                            status == DownloadStatus.COMPLETED -> "100%"
+                            status == DownloadStatus.PAUSED -> "$percent% • Paused"
+                            status == DownloadStatus.FAILED -> "Failed"
+                            status == DownloadStatus.PENDING -> "Queued"
+                            else -> "$percent%"
+                        }
+                        val statusColor = when {
+                            liveProgress?.isMuxing == true -> ElegantLavender
+                            status == DownloadStatus.COMPLETED -> ElegantSuccess
+                            status == DownloadStatus.FAILED -> ElegantError
+                            status == DownloadStatus.PAUSED -> ElegantTextSecondary
+                            status == DownloadStatus.PENDING -> ElegantTextMuted
+                            else -> AccentCyan
+                        }
+
+                        Surface(
+                            color = statusColor.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = statusColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Custom Clean Progress Bar
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            // Progress Bar + Stats
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(ElegantDarkBg)
-                        .border(1.dp, ElegantDarkBorder, RoundedCornerShape(5.dp))
                 ) {
+                    val fillBrush = when (status) {
+                        DownloadStatus.FAILED -> Brush.horizontalGradient(listOf(ElegantError, ElegantError))
+                        DownloadStatus.PAUSED -> Brush.horizontalGradient(listOf(ElegantTextMuted, ElegantTextMuted))
+                        DownloadStatus.COMPLETED -> Brush.horizontalGradient(listOf(ElegantSuccess, ElegantSuccess))
+                        else -> Brush.horizontalGradient(listOf(ElegantLavender, AccentCyan))
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(animatedProgress)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(
-                                when (status) {
-                                    DownloadStatus.FAILED -> ElegantError
-                                    DownloadStatus.PAUSED -> ElegantTextMuted
-                                    DownloadStatus.COMPLETED -> ElegantSuccess
-                                    else -> ElegantLavender
-                                }
-                            )
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(fillBrush)
                     )
                 }
 
-                // Progress Info Row (Clean horizontal alignment)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -281,40 +295,45 @@ fun DownloadItemCard(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = ElegantTextSecondary,
-                        fontSize = 10.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (status == DownloadStatus.DOWNLOADING && speed > 0 && liveProgress?.isMuxing != true) {
                             Text(
                                 text = FileUtils.formatSpeed(speed),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 10.sp
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
                                 ),
-                                color = ElegantTextSecondary
+                                color = AccentCyan,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
                         if (status == DownloadStatus.DOWNLOADING && eta > 0) {
                             Text(
-                                text = "~ ${FileUtils.formatEta(eta)}",
+                                text = "ETA ${FileUtils.formatEta(eta)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                                 color = ElegantLavender,
-                                fontSize = 10.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
 
-            // Control Buttons (Compact & Organized)
+            // Control Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (status) {
@@ -322,41 +341,42 @@ fun DownloadItemCard(
                         Button(
                             onClick = { onPause(entity.id) },
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElegantLavender,
-                                contentColor = ElegantDeepPlum
+                                contentColor = Color(0xFF0B0D14)
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(32.dp)
+                                .height(38.dp)
                                 .testTag("pause_button_${entity.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Pause,
                                 contentDescription = "Pause",
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Pause", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pause", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
 
                         Surface(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                            color = ElegantDarkBorder,
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier.size(38.dp),
+                            color = ElegantDarkBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ElegantDarkBorder)
                         ) {
                             IconButton(
                                 onClick = { onCancel(entity.id) },
-                                modifier = Modifier.size(32.dp).testTag("cancel_button_${entity.id}")
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("cancel_button_${entity.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Cancel",
                                     tint = ElegantError,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -366,64 +386,68 @@ fun DownloadItemCard(
                         Button(
                             onClick = { onResume(entity.id) },
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElegantLavender,
-                                contentColor = ElegantDeepPlum
+                                contentColor = Color(0xFF0B0D14)
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(32.dp)
+                                .height(38.dp)
                                 .testTag("resume_button_${entity.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "Resume",
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Resume", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Resume", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
 
                         if (onSchedule != null) {
                             Surface(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                color = if (entity.scheduledTime != null || entity.resumeOnWifi) ElegantDeepPlum else ElegantDarkBorder,
+                                modifier = Modifier.size(38.dp),
+                                color = if (entity.scheduledTime != null || entity.resumeOnWifi) ElegantDeepPlum else ElegantDarkBg,
                                 shape = RoundedCornerShape(10.dp),
-                                border = if (entity.scheduledTime != null || entity.resumeOnWifi) BorderStroke(1.dp, ElegantLavender) else null
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (entity.scheduledTime != null || entity.resumeOnWifi) ElegantLavender else ElegantDarkBorder
+                                )
                             ) {
                                 IconButton(
                                     onClick = { onSchedule(entity) },
-                                    modifier = Modifier.size(32.dp).testTag("schedule_button_${entity.id}")
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("schedule_button_${entity.id}")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Schedule,
                                         contentDescription = "Schedule",
                                         tint = ElegantLavender,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
                         }
 
                         Surface(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                            color = ElegantDarkBorder,
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier.size(38.dp),
+                            color = ElegantDarkBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ElegantDarkBorder)
                         ) {
                             IconButton(
                                 onClick = { onCancel(entity.id) },
-                                modifier = Modifier.size(32.dp).testTag("cancel_button_${entity.id}")
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("cancel_button_${entity.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Cancel",
                                     tint = ElegantError,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -433,41 +457,42 @@ fun DownloadItemCard(
                         Button(
                             onClick = { onRetry(entity.id) },
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElegantError,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(32.dp)
+                                .height(38.dp)
                                 .testTag("retry_button_${entity.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
                                 contentDescription = "Retry",
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Retry", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
 
                         Surface(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                            color = ElegantDarkBorder,
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier.size(38.dp),
+                            color = ElegantDarkBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ElegantDarkBorder)
                         ) {
                             IconButton(
                                 onClick = { onCancel(entity.id) },
-                                modifier = Modifier.size(32.dp).testTag("cancel_button_${entity.id}")
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("cancel_button_${entity.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Cancel",
                                     tint = ElegantTextMuted,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -477,10 +502,10 @@ fun DownloadItemCard(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(28.dp),
-                            color = ElegantSuccess.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, ElegantSuccess.copy(alpha = 0.4f))
+                                .height(34.dp),
+                            color = ElegantSuccess.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ElegantSuccess.copy(alpha = 0.35f))
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxSize(),
@@ -491,7 +516,7 @@ fun DownloadItemCard(
                                     text = "Download Completed",
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                                     color = ElegantSuccess,
-                                    fontSize = 11.sp
+                                    fontSize = 12.sp
                                 )
                             }
                         }

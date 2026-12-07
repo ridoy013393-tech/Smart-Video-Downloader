@@ -26,16 +26,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -216,6 +218,7 @@ fun MainAppContent(
 
     val queueDownloads by viewModel.queueDownloads.collectAsStateWithLifecycle()
     val favoriteDownloads by viewModel.favoriteDownloads.collectAsStateWithLifecycle()
+    val isTelegramPolling by viewModel.isTelegramPolling.collectAsStateWithLifecycle()
     val activeDownloadingCount = queueDownloads.count { it.status == DownloadStatus.DOWNLOADING }
 
     val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsStateWithLifecycle()
@@ -280,189 +283,230 @@ fun MainAppContent(
             }
         )
     } else {
+        val isSubScreen = currentRoute == Screen.BOT.route || currentRoute == Screen.ABOUT.route
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            containerColor = com.example.ui.theme.ElegantDarkBg,
             topBar = {
-            AppHeader(
-                title = when (currentRoute) {
-                    Screen.HOME.route -> "Smart Downloader"
-                    Screen.PLAYER.route -> "Media Player"
-                    Screen.DOWNLOADER.route -> "Downloader"
-                    Screen.BOT.route -> "Telegram Bot"
-                    Screen.SETTINGS.route -> "Settings"
-                    Screen.ABOUT.route -> "About & Developer"
-                    else -> "Smart Downloader"
-                },
-                onSettingsClick = if (currentRoute != Screen.SETTINGS.route && currentRoute != Screen.ABOUT.route) {
-                    { navController.navigate(Screen.SETTINGS.route) }
-                } else null
-            )
-        },
-        bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Persistent Mini Player Bar above Navigation
-                com.example.ui.components.MiniPlayerBar(
-                    track = currentTrack,
-                    isPlaying = isPlaying,
-                    currentPositionMs = currentPositionMs,
-                    durationMs = totalDurationMs,
-                    onPlayPause = {
-                        val svc = com.example.service.MediaPlaybackService.instance
-                        if (isPlaying) svc?.pause() else svc?.resume()
+                AppHeader(
+                    title = when (currentRoute) {
+                        Screen.HOME.route -> "Smart Downloader"
+                        Screen.PLAYER.route -> "Media Player"
+                        Screen.DOWNLOADER.route -> "Downloads"
+                        Screen.BOT.route -> "Telegram Auto-Bot"
+                        Screen.SETTINGS.route -> "Settings"
+                        Screen.ABOUT.route -> "About & Developer"
+                        else -> "Smart Downloader"
                     },
-                    onSkipPrevious = {
-                        com.example.service.MediaPlaybackService.instance?.skipToPrevious()
+                    subtitle = when (currentRoute) {
+                        Screen.HOME.route -> "Turbo 8-Thread Video Engine"
+                        Screen.PLAYER.route -> "Offline Audio & Video Library"
+                        Screen.DOWNLOADER.route -> "Queue & Saved Media"
+                        Screen.BOT.route -> "Automated Link Listener"
+                        else -> null
                     },
-                    onSkipNext = {
-                        com.example.service.MediaPlaybackService.instance?.skipToNext()
-                    },
-                    onClose = {
-                        com.example.service.MediaPlaybackService.stopPlaybackService(context)
-                    },
-                    onClick = {
-                        showPlayerModalForTrack = currentTrack
-                    }
+                    onBackClick = if (isSubScreen) {
+                        { navController.popBackStack() }
+                    } else null,
+                    onBotClick = if (!isSubScreen) {
+                        {
+                            navController.navigate(Screen.BOT.route) {
+                                launchSingleTop = true
+                            }
+                        }
+                    } else null,
+                    isBotActive = isTelegramPolling,
+                    onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
+                        {
+                            navController.navigate(Screen.SETTINGS.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    } else null
                 )
+            },
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Persistent Mini Player Bar above Navigation
+                    com.example.ui.components.MiniPlayerBar(
+                        track = currentTrack,
+                        isPlaying = isPlaying,
+                        currentPositionMs = currentPositionMs,
+                        durationMs = totalDurationMs,
+                        onPlayPause = {
+                            val svc = com.example.service.MediaPlaybackService.instance
+                            if (isPlaying) svc?.pause() else svc?.resume()
+                        },
+                        onSkipPrevious = {
+                            com.example.service.MediaPlaybackService.instance?.skipToPrevious()
+                        },
+                        onSkipNext = {
+                            com.example.service.MediaPlaybackService.instance?.skipToNext()
+                        },
+                        onClose = {
+                            com.example.service.MediaPlaybackService.stopPlaybackService(context)
+                        },
+                        onClick = {
+                            showPlayerModalForTrack = currentTrack
+                        }
+                    )
 
-                NavigationBar(
-                    containerColor = com.example.ui.theme.ElegantDarkSurface,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.testTag("bottom_navigation_bar")
-                ) {
-                    screens.forEach { screen ->
-                        val isSelected = currentRoute == screen.route
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
-                            icon = {
-                                if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
-                                    BadgedBox(badge = { Badge { Text("$activeDownloadingCount") } }) {
-                                        Icon(
-                                            imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-                                            contentDescription = screen.title
-                                        )
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-                                        contentDescription = screen.title
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = screen.title,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = ElegantDeepPlum,
-                                selectedTextColor = ElegantLavender,
-                                indicatorColor = ElegantLavender,
-                                unselectedIconColor = ElegantTextMuted,
-                                unselectedTextColor = ElegantTextMuted
-                            ),
-                            modifier = Modifier.testTag("nav_item_${screen.route}")
+                    if (!isSubScreen) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = com.example.ui.theme.ElegantDarkBorder.copy(alpha = 0.6f)
                         )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // Missing Permission Reminder Banner
-            AnimatedVisibility(
-                visible = missingPermissions.isNotEmpty(),
-                enter = fadeIn(tween(300)),
-                exit = fadeOut(tween(300))
-            ) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .testTag("permission_missing_banner"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
-                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = WarningAmber.copy(alpha = 0.15f),
-                            modifier = Modifier.size(38.dp)
+                        NavigationBar(
+                            containerColor = ElegantDarkSurface,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets.navigationBars,
+                            modifier = Modifier.testTag("bottom_navigation_bar")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Security,
-                                    contentDescription = "Permission Alert",
-                                    tint = WarningAmber,
-                                    modifier = Modifier.size(20.dp)
+                            screens.forEach { screen ->
+                                val isSelected = currentRoute == screen.route
+                                NavigationBarItem(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (currentRoute != screen.route) {
+                                            navController.navigate(screen.route) {
+                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                    saveState = true
+                                                }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
+                                    },
+                                    icon = {
+                                        if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
+                                            BadgedBox(badge = { Badge { Text("$activeDownloadingCount") } }) {
+                                                Icon(
+                                                    imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                                    contentDescription = screen.title
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                                contentDescription = screen.title
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = screen.title,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 11.sp
+                                            )
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = ElegantDeepPlum,
+                                        selectedTextColor = ElegantLavender,
+                                        indicatorColor = ElegantLavender,
+                                        unselectedIconColor = ElegantTextSecondary,
+                                        unselectedTextColor = ElegantTextSecondary
+                                    ),
+                                    modifier = Modifier.testTag("nav_item_${screen.route}")
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Permissions Required • অনুমতি প্রয়োজন",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = ElegantTextPrimary,
-                                    fontSize = 13.sp
-                                )
-                            )
-                            Text(
-                                text = "Allow notifications and storage access to download and save videos smoothly.",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = ElegantTextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                onRequestPermissions()
-                                PermissionManager.openAppSettings(context)
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElegantLavender,
-                                contentColor = ElegantDeepPlum
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("grant_permission_button")
-                        ) {
-                            Text(
-                                text = "Grant",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
                     }
                 }
             }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                // Missing Permission Reminder Banner
+                AnimatedVisibility(
+                    visible = missingPermissions.isNotEmpty(),
+                    enter = fadeIn(tween(300)),
+                    exit = fadeOut(tween(300))
+                ) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("permission_missing_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = WarningAmber.copy(alpha = 0.14f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Security,
+                                        contentDescription = "Permission Alert",
+                                        tint = WarningAmber,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Permissions Needed",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = ElegantTextPrimary
+                                    )
+                                )
+                                Text(
+                                    text = "Allow storage & notification access for background downloads.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = ElegantTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    onRequestPermissions()
+                                    PermissionManager.openAppSettings(context)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElegantLavender,
+                                    contentColor = ElegantDeepPlum
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("grant_permission_button")
+                            ) {
+                                Text(
+                                    text = "Allow",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
 
             Box(modifier = Modifier.weight(1f)) {
                 NavHost(

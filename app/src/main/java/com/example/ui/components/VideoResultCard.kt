@@ -3,9 +3,12 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -15,9 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -26,10 +29,10 @@ import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,7 +41,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import com.example.data.remote.AiImageRepository
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,17 +65,19 @@ import coil.compose.AsyncImage
 import com.example.data.model.MediaQualityOption
 import com.example.data.model.MediaType
 import com.example.data.model.VideoMetadata
+import com.example.data.remote.AiImageRepository
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
+import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDarkSurface
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantLavender
-import com.example.ui.theme.ElegantPlumContainer
 import com.example.ui.theme.ElegantSuccess
-import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
+import com.example.ui.theme.WarningAmber
 
 @Composable
 fun VideoResultCard(
@@ -113,23 +117,21 @@ fun VideoResultCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("video_result_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = ElegantDarkSurface
-        ),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, ElegantDarkBorder)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
 
-            // Video Thumbnail & Platform Banner (Compact)
+            // Video Thumbnail & Overlay Badges
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(ElegantDarkBg)
-                    .border(1.dp, ElegantDarkBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, ElegantDarkBorder, RoundedCornerShape(16.dp))
             ) {
                 if (!currentThumbnail.isNullOrBlank()) {
                     AsyncImage(
@@ -153,32 +155,30 @@ fun VideoResultCard(
                             imageVector = Icons.Filled.Movie,
                             contentDescription = null,
                             tint = ElegantLavender,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(40.dp)
                         )
                     }
                 }
 
-                // Gradient overlay at bottom of thumbnail
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)),
-                                startY = 120f
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                                startY = 140f
                             )
                         )
                 )
 
-                // Platform Badge (Top Left)
                 if (!metadata.sourcePlatform.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
-                            .padding(8.dp)
+                            .padding(10.dp)
                             .align(Alignment.TopStart),
-                        color = Color.Black.copy(alpha = 0.8f),
+                        color = Color.Black.copy(alpha = 0.78f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -190,85 +190,107 @@ fun VideoResultCard(
                                 tint = ElegantLavender,
                                 modifier = Modifier.size(12.dp)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = metadata.sourcePlatform,
                                 color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
                             )
                         }
                     }
                 }
 
-                // Duration Badge (Bottom Right)
                 if (!metadata.duration.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
-                            .padding(8.dp)
+                            .padding(10.dp)
                             .align(Alignment.BottomEnd),
-                        color = Color.Black.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(6.dp)
+                        color = Color.Black.copy(alpha = 0.82f),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Schedule,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(10.dp)
+                                modifier = Modifier.size(11.dp)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = metadata.duration,
                                 color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp
+                                )
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Video Title
             Text(
                 text = currentTitle,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp
                 ),
                 color = ElegantTextPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            // 🤖 AI Enhancement Action Row
+            // Author / Subtitle
+            val subtitleInfo = when {
+                !metadata.author.isNullOrBlank() -> "By ${metadata.author}"
+                !metadata.description.isNullOrBlank() -> metadata.description
+                else -> "Ready to download"
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitleInfo,
+                style = MaterialTheme.typography.bodySmall,
+                color = ElegantTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 3-Column Symmetrical AI Tools Row (Zero overflow/wrapping)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. 🪄 AI Clean Title (DeepSeek-v3)
                 Surface(
-                    color = ElegantDeepPlum.copy(alpha = 0.35f),
+                    color = ElegantDeepPlum.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.4f)),
-                    modifier = Modifier.clickable(enabled = !isCleaningTitle) {
-                        onAiCleanTitle?.invoke(currentTitle) { cleaned ->
-                            currentTitle = cleaned
+                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isCleaningTitle) {
+                            onAiCleanTitle?.invoke(currentTitle) { cleaned ->
+                                currentTitle = cleaned
+                            }
                         }
-                    }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         if (isCleaningTitle) {
                             CircularProgressIndicator(
@@ -284,98 +306,97 @@ fun VideoResultCard(
                                 modifier = Modifier.size(13.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (isCleaningTitle) "Cleaning..." else "🪄 AI Clean Title",
+                            text = if (isCleaningTitle) "Cleaning" else "Clean Title",
                             color = ElegantLavender,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // 2. 📝 AI Summary (DeepSeek-v3)
                 Surface(
-                    color = ElegantDarkBg,
+                    color = ElegantDarkCard,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, ElegantDarkBorder),
-                    modifier = Modifier.clickable {
-                        onAiSummaryClick?.invoke(currentTitle, metadata.author, metadata.sourcePlatform)
-                    }
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            onAiSummaryClick?.invoke(currentTitle, metadata.author, metadata.sourcePlatform)
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Psychology,
                             contentDescription = null,
-                            tint = Color(0xFF64B5F6),
-                            modifier = Modifier.size(13.dp)
+                            tint = AccentCyan,
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "🤖 AI Summary",
-                            color = Color(0xFF90CAF9),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "Summary",
+                            color = AccentCyan,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // 3. 🎨 AI Cover Art (Pollinations.ai)
                 Surface(
-                    color = ElegantDarkBg,
+                    color = ElegantDarkCard,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ElegantDarkBorder),
-                    modifier = Modifier.clickable {
-                        val aiArtUrl = AiImageRepository.buildCoverArtUrl(currentTitle)
-                        currentThumbnail = aiArtUrl
-                        isAiArtApplied = true
-                    }
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAiArtApplied) WarningAmber.copy(alpha = 0.5f) else ElegantDarkBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val aiArtUrl = AiImageRepository.buildCoverArtUrl(currentTitle)
+                            currentThumbnail = aiArtUrl
+                            isAiArtApplied = true
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Palette,
                             contentDescription = null,
-                            tint = Color(0xFFFFB74D),
+                            tint = WarningAmber,
                             modifier = Modifier.size(13.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (isAiArtApplied) "🎨 AI Art Applied" else "🎨 AI Cover",
-                            color = Color(0xFFFFCC80),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            text = if (isAiArtApplied) "Applied" else "Cover Art",
+                            color = WarningAmber,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            // Hashtags / Description / Author below Video Title
-            val subtitleInfo = when {
-                !metadata.description.isNullOrBlank() -> metadata.description
-                !metadata.author.isNullOrBlank() -> "By ${metadata.author} • #video #shorts"
-                else -> "#video #trending"
-            }
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = subtitleInfo,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                ),
-                color = ElegantTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Quick Direct Download Options: HD Video, Normal Video, Audio (MP3)
+            // Quick Download Type Section
             val hdOption = metadata.availableFormats.filter { it.mediaType == MediaType.VIDEO }
                 .maxByOrNull { opt ->
                     when {
@@ -405,89 +426,141 @@ fun VideoResultCard(
                 ?: metadata.availableFormats.firstOrNull()
 
             Text(
-                text = "CHOOSE DOWNLOAD TYPE",
+                text = "QUICK DOWNLOAD",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
                 ),
-                color = ElegantLavender,
-                fontSize = 10.sp
+                color = ElegantTextSecondary
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // HD Video Button
                 Button(
                     onClick = { hdOption?.let { triggerDownload(it) } },
                     enabled = hdOption != null,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElegantLavender,
                         contentColor = ElegantDeepPlum
                     ),
-                    modifier = Modifier.weight(1f).height(44.dp).testTag("quick_dl_hd")
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("quick_dl_hd")
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎥 HD Video", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        val qText = hdOption?.quality?.take(10) ?: "Best"
-                        Text(qText, fontSize = 9.sp, color = ElegantDeepPlum.copy(alpha = 0.8f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.HighQuality, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "HD Video",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Text(
+                            text = hdOption?.quality?.take(10) ?: "Best",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = ElegantDeepPlum.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                // Normal Video Button
                 Button(
                     onClick = { sdOption?.let { triggerDownload(it) } },
                     enabled = sdOption != null,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElegantDarkBg,
+                        containerColor = ElegantDarkCard,
                         contentColor = ElegantTextPrimary
                     ),
                     border = BorderStroke(1.dp, ElegantDarkBorder),
-                    modifier = Modifier.weight(1f).height(44.dp).testTag("quick_dl_sd")
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("quick_dl_sd")
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("📱 Normal", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        val qText = sdOption?.quality?.take(10) ?: "SD"
-                        Text(qText, fontSize = 9.sp, color = ElegantTextSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.SdStorage, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Standard",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Text(
+                            text = sdOption?.quality?.take(10) ?: "SD",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = ElegantTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                // Audio Button
                 Button(
                     onClick = { audioOption?.let { triggerDownload(it) } },
                     enabled = audioOption != null,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ElegantDeepPlum,
                         contentColor = ElegantLavender
                     ),
                     border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.4f)),
-                    modifier = Modifier.weight(1f).height(44.dp).testTag("quick_dl_audio")
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("quick_dl_audio")
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎵 Audio", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        Text("MP3", fontSize = 9.sp, color = ElegantLavender.copy(alpha = 0.8f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.MusicNote, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Audio",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Text(
+                            text = "MP3",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = ElegantLavender.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Video / Audio Filter Pills (only if both types exist)
+            // Filter Pills
             if (hasVideoOptions && hasAudioOptions) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = selectedFilter == null,
                         onClick = { selectedFilter = null },
-                        label = { Text("All (${metadata.availableFormats.size})", fontSize = 11.sp) },
+                        label = { Text("All (${metadata.availableFormats.size})", style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(12.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElegantDeepPlum,
@@ -510,10 +583,10 @@ fun VideoResultCard(
                             Icon(
                                 imageVector = Icons.Filled.Videocam,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         },
-                        label = { Text("Video", fontSize = 11.sp) },
+                        label = { Text("Video", style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(12.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElegantDeepPlum,
@@ -521,7 +594,7 @@ fun VideoResultCard(
                             selectedLeadingIconColor = ElegantLavender,
                             containerColor = ElegantDarkBg,
                             labelColor = ElegantTextSecondary,
-                            iconColor = ElegantTextMuted
+                            iconColor = ElegantTextSecondary
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -538,10 +611,10 @@ fun VideoResultCard(
                             Icon(
                                 imageVector = Icons.Filled.MusicNote,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         },
-                        label = { Text("Audio", fontSize = 11.sp) },
+                        label = { Text("Audio", style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(12.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ElegantDeepPlum,
@@ -549,7 +622,7 @@ fun VideoResultCard(
                             selectedLeadingIconColor = ElegantLavender,
                             containerColor = ElegantDarkBg,
                             labelColor = ElegantTextSecondary,
-                            iconColor = ElegantTextMuted
+                            iconColor = ElegantTextSecondary
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
@@ -564,20 +637,17 @@ fun VideoResultCard(
 
             // Quality & Formats List
             Text(
-                text = "AVAILABLE QUALITIES (${filteredOptions.size})",
+                text = "ALL FORMATS (${filteredOptions.size})",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
                 ),
-                color = ElegantLavender,
-                fontSize = 10.sp
+                color = ElegantTextSecondary
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 filteredOptions.forEach { option ->
                     QualityOptionItem(
                         option = option,
@@ -597,23 +667,37 @@ fun QualityOptionItem(
 ) {
     val isAudio = option.mediaType == MediaType.AUDIO
     val isHd = option.quality.contains("HD", ignoreCase = true) ||
-            option.quality.contains("1080", ignoreCase = true) ||
-            option.quality.contains("2k", ignoreCase = true) ||
-            option.quality.contains("4k", ignoreCase = true)
+        option.quality.contains("1080", ignoreCase = true) ||
+        option.quality.contains("2k", ignoreCase = true) ||
+        option.quality.contains("4k", ignoreCase = true)
+
+    val subtitleParts = buildList {
+        add(option.format.uppercase())
+        if (!option.fileSize.isNullOrBlank()) add(option.fileSize)
+        if (option.mediaType == MediaType.VIDEO) {
+            add(
+                when {
+                    option.hasAudio && option.audioUrl != null -> "Audio Merged"
+                    option.hasAudio -> "Audio Included"
+                    else -> "Video Only"
+                }
+            )
+        }
+    }.joinToString(" • ")
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = ElegantDarkBg,
         border = BorderStroke(
             1.dp,
-            if (isHd) ElegantLavender.copy(alpha = 0.5f) else ElegantDarkBorder
+            if (isHd) ElegantLavender.copy(alpha = 0.45f) else ElegantDarkBorder
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -623,11 +707,10 @@ fun QualityOptionItem(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isAudio) ElegantSuccess.copy(alpha = 0.15f)
-                            else ElegantDeepPlum
+                            if (isAudio) ElegantSuccess.copy(alpha = 0.14f) else ElegantDeepPlum
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -635,91 +718,53 @@ fun QualityOptionItem(
                         imageVector = if (isAudio) Icons.Filled.Audiotrack else Icons.Filled.HighQuality,
                         contentDescription = null,
                         tint = if (isAudio) ElegantSuccess else ElegantLavender,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = option.quality,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                            color = ElegantTextPrimary
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ElegantTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (isHd) {
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 color = ElegantLavender,
-                                shape = RoundedCornerShape(4.dp)
+                                shape = RoundedCornerShape(5.dp)
                             ) {
                                 Text(
                                     text = "HD",
                                     color = ElegantDeepPlum,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = option.format.uppercase(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ElegantTextSecondary,
-                            fontSize = 10.sp
-                        )
+                    Spacer(modifier = Modifier.height(2.dp))
 
-                        if (!option.fileSize.isNullOrBlank()) {
-                            Text(
-                                text = "•",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ElegantTextSecondary,
-                                fontSize = 10.sp
-                            )
-                            Text(
-                                text = option.fileSize,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ElegantTextSecondary,
-                                fontSize = 10.sp
-                            )
-                        }
-
-                        // Audio track indicator
-                        if (option.mediaType == MediaType.VIDEO) {
-                            Text(
-                                text = "•",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ElegantTextSecondary,
-                                fontSize = 10.sp
-                            )
-                            if (option.hasAudio) {
-                                Text(
-                                    text = if (option.audioUrl != null) "Audio Merged" else "Audio Included",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = ElegantSuccess,
-                                    fontSize = 10.sp
-                                )
-                            } else {
-                                Text(
-                                    text = "No Audio",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = ElegantError,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = subtitleParts,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!isAudio && !option.hasAudio) ElegantError else ElegantTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Button(
                 onClick = onClick,
@@ -728,9 +773,9 @@ fun QualityOptionItem(
                     containerColor = ElegantLavender,
                     contentColor = ElegantDeepPlum
                 ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(36.dp)
                     .testTag("download_option_${option.quality}_${option.format}")
             ) {
                 Icon(
@@ -739,7 +784,12 @@ fun QualityOptionItem(
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Get", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Get",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

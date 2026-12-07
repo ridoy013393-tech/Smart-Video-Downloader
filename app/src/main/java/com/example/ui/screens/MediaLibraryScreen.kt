@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
@@ -34,11 +31,13 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaType
 import com.example.media.MediaScanner
 import com.example.media.MediaTrack
-import com.example.service.MediaPlaybackService
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.formatDurationMs
 import com.example.ui.theme.ElegantDarkBg
@@ -83,11 +82,11 @@ import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
-import java.io.File
+import kotlinx.coroutines.launch
 
 /**
  * Full Media Library Screen automatically scanning storage for Audio and Video files,
- * with Folder groupings, Search, Shuffle Play, and direct launch into Professional Player.
+ * with Folder groupings, Search, Shuffle Play, Refresh, and direct launch into Player.
  */
 @Composable
 fun MediaLibraryScreen(
@@ -95,6 +94,8 @@ fun MediaLibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Audio, 1 = Video, 2 = Folders
     var audioTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
     var videoTracks by remember { mutableStateOf<List<MediaTrack>>(emptyList()) }
@@ -104,30 +105,19 @@ fun MediaLibraryScreen(
     var isSearchExpanded by remember { mutableStateOf(false) }
     var selectedFolderFilter by remember { mutableStateOf<String?>(null) }
 
-    // Load & scan media on mount or manual refresh
-    fun scanMedia() {
+    suspend fun performScan() {
         isScanning = true
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).apply {
-            MediaPlaybackService.instance // Ensure service is warm
-        }
-        // Launch in background
-        kotlinx.coroutines.MainScope().run {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).run {
-                kotlinx.coroutines.runBlocking {
-                    val (audios, videos) = MediaScanner.scanDeviceMedia(context)
-                    audioTracks = audios
-                    videoTracks = videos
-                    isScanning = false
-                }
-            }
+        try {
+            val (audios, videos) = MediaScanner.scanDeviceMedia(context)
+            audioTracks = audios
+            videoTracks = videos
+        } finally {
+            isScanning = false
         }
     }
 
     LaunchedEffect(Unit) {
-        val (audios, videos) = MediaScanner.scanDeviceMedia(context)
-        audioTracks = audios
-        videoTracks = videos
-        isScanning = false
+        performScan()
     }
 
     val currentList = remember(selectedTab, audioTracks, videoTracks, searchQuery, selectedFolderFilter) {
@@ -138,8 +128,8 @@ fun MediaLibraryScreen(
         }
         baseList.filter { track ->
             val matchSearch = searchQuery.isBlank() ||
-                    track.title.contains(searchQuery, ignoreCase = true) ||
-                    track.artist.contains(searchQuery, ignoreCase = true)
+                track.title.contains(searchQuery, ignoreCase = true) ||
+                track.artist.contains(searchQuery, ignoreCase = true)
             val matchFolder = selectedFolderFilter == null || track.folderName.equals(selectedFolderFilter, ignoreCase = true)
             matchSearch && matchFolder
         }
@@ -155,40 +145,100 @@ fun MediaLibraryScreen(
             .background(ElegantDarkBg)
             .testTag("media_library_screen")
     ) {
-        // Tab Row (Audio / Video / Folders)
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = ElegantDarkSurface,
-            contentColor = ElegantLavender,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = ElegantLavender,
-                    height = 3.dp
-                )
-            }
+        // Compact Inline Tab Row (Audio / Video / Folders)
+        Surface(
+            color = ElegantDarkSurface,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0; selectedFolderFilter = null },
-                text = { Text("Audio (${audioTracks.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                icon = { Icon(Icons.Filled.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1; selectedFolderFilter = null },
-                text = { Text("Video (${videoTracks.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                icon = { Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text("Folders (${folders.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                icon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
+            Column {
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = ElegantDarkSurface,
+                    contentColor = ElegantLavender,
+                    divider = {},
+                    indicator = { tabPositions ->
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                            color = ElegantLavender,
+                            height = 2.5.dp
+                        )
+                    }
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0; selectedFolderFilter = null },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedTab == 0) Icons.Filled.Audiotrack else Icons.Outlined.Audiotrack,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Audio (${audioTracks.size})",
+                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1; selectedFolderFilter = null },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedTab == 1) Icons.Filled.Videocam else Icons.Outlined.Videocam,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Video (${videoTracks.size})",
+                                    fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedTab == 2) Icons.Filled.Folder else Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Folders (${folders.size})",
+                                    fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    )
+                }
+                HorizontalDivider(thickness = 1.dp, color = ElegantDarkBorder)
+            }
         }
 
-        // Subheader Controls: Search, Shuffle & Refresh
+        // Subheader Controls: Folder Chips, Shuffle, Search & Refresh
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,10 +246,9 @@ fun MediaLibraryScreen(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Folder chips if tab != 2
                 if (selectedTab != 2 && folders.isNotEmpty()) {
                     LazyRow(
                         modifier = Modifier.weight(1f),
@@ -209,13 +258,21 @@ fun MediaLibraryScreen(
                             FilterChip(
                                 selected = selectedFolderFilter == null,
                                 onClick = { selectedFolderFilter = null },
-                                label = { Text("All", fontSize = 11.sp) },
+                                label = {
+                                    Text("All", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                },
                                 shape = RoundedCornerShape(16.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElegantDeepPlum,
                                     selectedLabelColor = ElegantLavender,
                                     containerColor = ElegantDarkSurface,
                                     labelColor = ElegantTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedFolderFilter == null,
+                                    borderColor = ElegantDarkBorder,
+                                    selectedBorderColor = ElegantLavender.copy(alpha = 0.5f)
                                 )
                             )
                         }
@@ -225,54 +282,117 @@ fun MediaLibraryScreen(
                                 onClick = {
                                     selectedFolderFilter = if (selectedFolderFilter == folder) null else folder
                                 },
-                                label = { Text(folder, fontSize = 11.sp) },
+                                label = {
+                                    Text(folder, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                },
                                 shape = RoundedCornerShape(16.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ElegantDeepPlum,
                                     selectedLabelColor = ElegantLavender,
                                     containerColor = ElegantDarkSurface,
                                     labelColor = ElegantTextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selectedFolderFilter == folder,
+                                    borderColor = ElegantDarkBorder,
+                                    selectedBorderColor = ElegantLavender.copy(alpha = 0.5f)
                                 )
                             )
                         }
                     }
                 } else {
-                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (selectedTab == 2) "${folders.size} Folders" else "Your Library",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ElegantTextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Shuffle Play
-                    if (currentList.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                val shuffled = currentList.shuffled()
-                                onPlayTrack(shuffled.first(), shuffled)
-                            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (currentList.isNotEmpty() && selectedTab != 2) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElegantDeepPlum,
+                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.Filled.Shuffle, contentDescription = "Shuffle", tint = ElegantLavender)
+                            IconButton(
+                                onClick = {
+                                    val shuffled = currentList.shuffled()
+                                    onPlayTrack(shuffled.first(), shuffled)
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    Icons.Filled.Shuffle,
+                                    contentDescription = "Shuffle Play",
+                                    tint = ElegantLavender,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Search Toggle
-                    IconButton(onClick = { isSearchExpanded = !isSearchExpanded }) {
-                        Icon(
-                            imageVector = if (isSearchExpanded) Icons.Filled.Clear else Icons.Filled.Search,
-                            contentDescription = "Search",
-                            tint = ElegantTextPrimary
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSearchExpanded) ElegantDeepPlum else ElegantDarkCard,
+                        border = BorderStroke(1.dp, if (isSearchExpanded) ElegantLavender else ElegantDarkBorder),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                isSearchExpanded = !isSearchExpanded
+                                if (!isSearchExpanded) searchQuery = ""
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = if (isSearchExpanded) Icons.Filled.Clear else Icons.Filled.Search,
+                                contentDescription = "Search Media",
+                                tint = if (isSearchExpanded) ElegantLavender else ElegantTextPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ElegantDarkCard,
+                        border = BorderStroke(1.dp, ElegantDarkBorder),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (!isScanning) {
+                                    coroutineScope.launch { performScan() }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Rescan Library",
+                                tint = ElegantTextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Search Bar
             AnimatedVisibility(visible = isSearchExpanded) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search media by title or artist...", color = ElegantTextMuted, fontSize = 12.sp) },
+                    placeholder = { Text("Search by title or artist...", color = ElegantTextMuted, fontSize = 13.sp) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 8.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = ElegantDarkSurface,
@@ -290,56 +410,92 @@ fun MediaLibraryScreen(
         // Main List or State
         if (isScanning) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(color = ElegantLavender)
-                    Text("Scanning media files...", style = MaterialTheme.typography.bodySmall, color = ElegantTextMuted)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = ElegantLavender, strokeWidth = 3.dp)
+                    Text("Scanning device media...", style = MaterialTheme.typography.bodySmall, color = ElegantTextMuted)
                 }
             }
         } else if (selectedTab == 2) {
-            // Folders Tab
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(folders) { folder ->
-                    val tracksInFolder = (audioTracks + videoTracks).filter { it.folderName == folder }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                selectedFolderFilter = folder
-                                selectedTab = if (tracksInFolder.any { it.mediaType == MediaType.AUDIO }) 0 else 1
-                            },
-                        color = ElegantDarkCard,
-                        border = BorderStroke(1.dp, ElegantDarkBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+            if (folders.isEmpty()) {
+                EmptyStateView(
+                    icon = Icons.Outlined.Folder,
+                    title = "No Media Folders Found",
+                    description = "Downloaded and device audio or video folders will appear here.",
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(folders) { folder ->
+                        val tracksInFolder = (audioTracks + videoTracks).filter { it.folderName == folder }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    selectedFolderFilter = folder
+                                    selectedTab = if (tracksInFolder.any { it.mediaType == MediaType.AUDIO }) 0 else 1
+                                },
+                            color = ElegantDarkCard,
+                            border = BorderStroke(1.dp, ElegantDarkBorder)
                         ) {
-                            Icon(Icons.Filled.Folder, contentDescription = null, tint = ElegantLavender, modifier = Modifier.size(28.dp))
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(folder, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = ElegantTextPrimary)
-                                Text("${tracksInFolder.size} files", style = MaterialTheme.typography.labelSmall, color = ElegantTextSecondary)
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ElegantDeepPlum),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = ElegantLavender,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ElegantTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "${tracksInFolder.size} media files",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ElegantTextSecondary
+                                    )
+                                }
                             }
                         }
                     }
+                    item { Spacer(modifier = Modifier.height(20.dp)) }
                 }
             }
         } else if (currentList.isEmpty()) {
             EmptyStateView(
-                icon = if (selectedTab == 0) Icons.Filled.Audiotrack else Icons.Filled.Videocam,
-                title = "No ${if (selectedTab == 0) "audio" else "video"} files found",
-                description = "Downloaded and device media will appear here for background audio playback and offline entertainment.",
+                icon = if (selectedTab == 0) Icons.Outlined.Audiotrack else Icons.Outlined.Videocam,
+                title = "No ${if (selectedTab == 0) "Audio" else "Video"} Files Found",
+                description = "Downloaded and device media files will appear here for offline playback.",
                 modifier = Modifier.weight(1f)
             )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(
@@ -362,8 +518,8 @@ fun MediaLibraryScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(ElegantDeepPlum),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -371,7 +527,7 @@ fun MediaLibraryScreen(
                                     imageVector = if (track.mediaType == MediaType.AUDIO) Icons.Filled.Audiotrack else Icons.Filled.Movie,
                                     contentDescription = null,
                                     tint = if (track.mediaType == MediaType.AUDIO) ElegantSuccess else ElegantLavender,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
@@ -380,49 +536,57 @@ fun MediaLibraryScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = track.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    ),
                                     color = ElegantTextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = "${track.artist} • ${track.folderName}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ElegantTextSecondary,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             if (track.durationMs > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = formatDurationMs(track.durationMs),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ElegantTextMuted,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
 
                             IconButton(
                                 onClick = { onPlayTrack(track, currentList) },
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(ElegantLavender.copy(alpha = 0.2f))
+                                    .background(ElegantLavender)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.PlayArrow,
                                     contentDescription = "Play",
-                                    tint = ElegantLavender,
+                                    tint = Color(0xFF0B0D14),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
+                item { Spacer(modifier = Modifier.height(20.dp)) }
             }
         }
     }

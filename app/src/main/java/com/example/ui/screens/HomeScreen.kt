@@ -2,11 +2,10 @@ package com.example.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,35 +27,33 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -76,18 +73,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.local.DownloadEntity
-import com.example.data.model.DownloadProgressInfo
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MediaType
-import androidx.compose.material.icons.filled.AutoAwesome
 import com.example.ui.AnalysisUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AiAssistantBottomSheet
 import com.example.ui.components.AiSummaryDialog
+import com.example.ui.components.BatchDownloadDialog
 import com.example.ui.components.DownloadItemCard
 import com.example.ui.components.NetworkOfflineBanner
 import com.example.ui.components.VideoResultCard
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkCard
@@ -97,23 +93,10 @@ import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantErrorContainer
 import com.example.ui.theme.ElegantLavender
 import com.example.ui.theme.ElegantOnErrorContainer
-import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
-import com.example.util.FileUtils
 
-/**
- * Clean, Simple & Distraction-Free Home Screen.
- * Contains only the requested essential elements:
- * - Video URL input field
- * - Download button
- * - Video / Audio download format selection
- * - Live download progress and status
- * - Minimal, elegant status information
- *
- * All advanced technical configuration and platform catalogues are housed in Settings.
- */
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
@@ -131,8 +114,7 @@ fun HomeScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val queueDownloads by viewModel.queueDownloads.collectAsStateWithLifecycle()
     val liveProgress by viewModel.liveProgress.collectAsStateWithLifecycle()
-    val isTelegramPolling by viewModel.isTelegramPolling.collectAsStateWithLifecycle()
-    val showTelegramInNav by viewModel.showTelegramInNav.collectAsStateWithLifecycle()
+    val isBatchDialogOpen by viewModel.isBatchDialogOpen.collectAsStateWithLifecycle()
 
     // AI States
     val isAiTitleCleaning by viewModel.isAiTitleCleaning.collectAsStateWithLifecycle()
@@ -151,135 +133,106 @@ fun HomeScreen(
             .fillMaxSize()
             .background(ElegantDarkBg)
             .testTag("home_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Network Connectivity Banner (if disconnected)
         if (!isOnline) {
             item {
                 NetworkOfflineBanner(isOffline = true)
             }
         }
 
-        // Clipboard Quick Detection Card (Shows prominent download logo/action like Vidmate when TikTok, YouTube or any link is copied)
+        // Clipboard Quick Detection Card
         if (inputUrl.isBlank() && !detectedClipboardUrl.isNullOrBlank()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = ElegantDeepPlum,
-                    border = BorderStroke(1.5.dp, ElegantLavender),
-                    shadowElevation = 6.dp,
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = ElegantDarkCard),
+                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
                         .testTag("clipboard_quick_fill_chip")
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // VidMate-style prominent floating download logo
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(ElegantLavender, Color(0xFFFF5252))
+                                            listOf(ElegantLavender, AccentCyan)
                                         )
-                                    )
-                                    .clickable {
-                                        viewModel.applyDetectedUrl(detectedClipboardUrl ?: "")
-                                    },
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = "Quick Download",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(26.dp)
+                                    imageVector = Icons.Filled.Link,
+                                    contentDescription = "Detected Link",
+                                    tint = ElegantDarkBg,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
+
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        viewModel.onInputUrlChange(detectedClipboardUrl ?: "")
-                                    }
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "Copied Video Link Detected!",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        ),
-                                        color = ElegantTextPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFFFF5252).copy(alpha = 0.25f)
-                                    ) {
-                                        Text(
-                                            text = "Ready",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = Color(0xFFFF8A80),
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Link Ready in Clipboard",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = ElegantTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = detectedClipboardUrl ?: "",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = ElegantLavender,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+
                             IconButton(
                                 onClick = { viewModel.dismissClipboardBanner() },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Dismiss",
                                     tint = ElegantTextMuted,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Quick Action Buttons: One-tap Download or Paste into Input
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
                                 onClick = {
                                     viewModel.applyDetectedUrl(detectedClipboardUrl ?: "")
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ElegantLavender,
                                     contentColor = ElegantDeepPlum
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
-                                    .weight(1.2f)
-                                    .height(38.dp)
+                                    .weight(1.3f)
+                                    .height(42.dp)
                                     .testTag("clipboard_quick_download_btn")
                             ) {
                                 Icon(
@@ -289,42 +242,45 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "DOWNLOAD OPTIONS",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    )
+                                    text = "Analyze Link",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
-                            Button(
+                            OutlinedButton(
                                 onClick = {
                                     viewModel.onInputUrlChange(detectedClipboardUrl ?: "")
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ElegantDarkBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = ElegantDarkBg,
-                                    contentColor = ElegantLavender
+                                    contentColor = ElegantTextPrimary
                                 ),
-                                border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.5f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
-                                    .weight(0.8f)
-                                    .height(38.dp)
+                                    .weight(0.75f)
+                                    .height(42.dp)
                                     .testTag("clipboard_quick_paste_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentPaste,
                                     contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = ElegantLavender,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "PASTE",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    )
+                                    text = "Paste",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -333,11 +289,11 @@ fun HomeScreen(
             }
         }
 
-        // Main Input & Download Card
+        // Main Hero URL Input & Download Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
                 border = BorderStroke(1.dp, ElegantDarkBorder)
             ) {
@@ -347,15 +303,34 @@ fun HomeScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Card Header
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Download Any Video",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp
+                            ),
+                            color = ElegantTextPrimary
+                        )
+                        Text(
+                            text = "YouTube, TikTok, Instagram, Facebook & direct links",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElegantTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     // URL Input Field
                     OutlinedTextField(
                         value = inputUrl,
                         onValueChange = { viewModel.onInputUrlChange(it) },
                         placeholder = {
                             Text(
-                                text = "Enter or paste video URL...",
+                                text = "Paste video link here...",
                                 color = ElegantTextSecondary,
-                                fontSize = 14.sp
+                                style = MaterialTheme.typography.bodyMedium
                             )
                         },
                         leadingIcon = {
@@ -367,11 +342,16 @@ fun HomeScreen(
                             )
                         },
                         trailingIcon = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(end = 4.dp)
+                            ) {
                                 if (inputUrl.isNotBlank()) {
                                     IconButton(
                                         onClick = { viewModel.clearInput() },
-                                        modifier = Modifier.size(36.dp).testTag("clear_input_button")
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .testTag("clear_input_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Clear,
@@ -389,7 +369,9 @@ fun HomeScreen(
                                             viewModel.onInputUrlChange(text)
                                         }
                                     },
-                                    modifier = Modifier.size(36.dp).testTag("paste_button")
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("paste_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentPaste,
@@ -410,7 +392,7 @@ fun HomeScreen(
                             unfocusedTextColor = ElegantTextPrimary,
                             cursorColor = ElegantLavender
                         ),
-                        maxLines = 2,
+                        singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Go
@@ -426,114 +408,41 @@ fun HomeScreen(
                             .testTag("url_input_field")
                     )
 
-                    // 🤖 AI Assistant Card Shortcut
-                    Surface(
-                        color = ElegantDeepPlum.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                    // Segmented Video / Audio Pill Switcher (Centered & Symmetrical)
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showAiChatSheet = true }
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ElegantDarkBg)
+                            .border(1.dp, ElegantDarkBorder, RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = ElegantLavender,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "🤖 DeepSeek AI Assistant",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = ElegantTextPrimary
-                                )
-                            }
-                            Text(
-                                text = "Ask & Clean ❯",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = ElegantLavender,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    // Video / Audio Download Selection Tabs
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FilterChip(
+                        FormatSegmentTab(
                             selected = selectedFormatMode == MediaType.VIDEO,
+                            icon = Icons.Filled.Movie,
+                            label = "Video (MP4)",
                             onClick = { selectedFormatMode = MediaType.VIDEO },
-                            label = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Movie,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Video (MP4)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElegantDeepPlum,
-                                selectedLabelColor = ElegantLavender,
-                                selectedLeadingIconColor = ElegantLavender,
-                                containerColor = ElegantDarkBg,
-                                labelColor = ElegantTextSecondary
-                            ),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selectedFormatMode == MediaType.VIDEO) ElegantLavender else ElegantDarkBorder
-                            ),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("filter_video_mode")
                         )
 
-                        FilterChip(
+                        FormatSegmentTab(
                             selected = selectedFormatMode == MediaType.AUDIO,
+                            icon = Icons.Filled.Audiotrack,
+                            label = "Audio (MP3)",
                             onClick = { selectedFormatMode = MediaType.AUDIO },
-                            label = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Audiotrack,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Audio (MP3)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ElegantDeepPlum,
-                                selectedLabelColor = ElegantLavender,
-                                selectedLeadingIconColor = ElegantLavender,
-                                containerColor = ElegantDarkBg,
-                                labelColor = ElegantTextSecondary
-                            ),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selectedFormatMode == MediaType.AUDIO) ElegantLavender else ElegantDarkBorder
-                            ),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .testTag("filter_audio_mode")
                         )
                     }
 
-                    // Primary Action Button: Download / Analyze
+                    // Primary Action Button
                     Button(
                         onClick = {
                             keyboardController?.hide()
@@ -553,12 +462,12 @@ fun HomeScreen(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ElegantLavender,
                             contentColor = ElegantDeepPlum,
-                            disabledContainerColor = ElegantDarkBorder.copy(alpha = 0.5f),
+                            disabledContainerColor = ElegantDarkCard,
                             disabledContentColor = ElegantTextSecondary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(50.dp)
                             .testTag("download_button")
                     ) {
                         if (analysisState is AnalysisUiState.Loading) {
@@ -569,9 +478,9 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Checking Video...",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "Analyzing Video...",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         } else if (analysisState is AnalysisUiState.Success) {
                             Icon(
@@ -581,61 +490,137 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (selectedFormatMode == MediaType.AUDIO) "DOWNLOAD AUDIO (MP3)" else "DOWNLOAD VIDEO",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
+                                text = if (selectedFormatMode == MediaType.AUDIO) "Download Audio (MP3)" else "Download Best Video",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.Link,
+                                imageVector = Icons.Filled.Download,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "GET DOWNLOAD OPTIONS",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
+                                text = "Get Download Options",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
+                        }
+                    }
+
+                    // Clean 2-Column Quick Tools Strip (Batch Links + AI Assistant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            onClick = { viewModel.openBatchDialog() },
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElegantDarkBg,
+                            border = BorderStroke(1.dp, ElegantDarkBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("home_batch_links_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Layers,
+                                    contentDescription = null,
+                                    tint = AccentCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Batch Links",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = ElegantTextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { showAiChatSheet = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElegantDeepPlum.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("home_ai_assistant_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = ElegantLavender,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "AI Assistant",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = ElegantLavender,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Analysis Result State (Loading, Error, or Success)
+        // Analysis Result State
         when (val state = analysisState) {
             is AnalysisUiState.Loading -> {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
                         border = BorderStroke(1.dp, ElegantDarkBorder)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(34.dp),
                                 color = ElegantLavender,
                                 strokeWidth = 3.dp
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Analyzing video link...",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                text = "Analyzing video streams...",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = ElegantTextPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Resolving high-speed video and audio streams",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                text = "Resolving highest quality video and audio formats",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ElegantTextSecondary
                             )
                         }
@@ -651,33 +636,32 @@ fun HomeScreen(
                             .testTag("analysis_error_card"),
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = ElegantErrorContainer),
-                        border = BorderStroke(1.dp, ElegantError.copy(alpha = 0.4f))
+                        border = BorderStroke(1.dp, ElegantError.copy(alpha = 0.45f))
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Filled.ErrorOutline,
                                     contentDescription = null,
                                     tint = ElegantError,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Extraction Failed",
+                                    text = "Could Not Extract Video",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = ElegantOnErrorContainer
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(6.dp))
-
                             Text(
                                 text = state.message,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                                color = ElegantOnErrorContainer
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElegantOnErrorContainer.copy(alpha = 0.9f)
                             )
-
-                            Spacer(modifier = Modifier.height(10.dp))
 
                             Button(
                                 onClick = { viewModel.analyzeCurrentInput() },
@@ -685,16 +669,19 @@ fun HomeScreen(
                                     containerColor = ElegantError,
                                     contentColor = ElegantErrorContainer
                                 ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("retry_analysis_button")
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("retry_analysis_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Try Again", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                             }
                         }
                     }
@@ -703,7 +690,6 @@ fun HomeScreen(
 
             is AnalysisUiState.Success -> {
                 item {
-                    // Video and Audio download options selection with AI Clean & Summary
                     VideoResultCard(
                         metadata = state.metadata,
                         initialFilter = selectedFormatMode,
@@ -721,12 +707,10 @@ fun HomeScreen(
                 }
             }
 
-            is AnalysisUiState.Idle -> {
-                // Idle state
-            }
+            is AnalysisUiState.Idle -> Unit
         }
 
-        // Section Header: Current Downloads / Download Progress
+        // Section Header: Active Downloads
         item {
             Row(
                 modifier = Modifier
@@ -737,76 +721,103 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "Download Progress",
+                        text = "Active Downloads",
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            fontWeight = FontWeight.Bold
                         ),
-                        color = ElegantTextPrimary
+                        color = ElegantTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (queueDownloads.isNotEmpty()) ElegantLavender.copy(alpha = 0.15f) else ElegantDarkBorder.copy(alpha = 0.5f)
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (queueDownloads.isNotEmpty()) ElegantDeepPlum else ElegantDarkSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (queueDownloads.isNotEmpty()) ElegantLavender.copy(alpha = 0.4f) else ElegantDarkBorder
+                        )
                     ) {
                         Text(
                             text = "${queueDownloads.size}",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                                fontWeight = FontWeight.Bold
                             ),
-                            color = if (queueDownloads.isNotEmpty()) ElegantLavender else ElegantTextMuted,
+                            color = if (queueDownloads.isNotEmpty()) ElegantLavender else ElegantTextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
 
                 if (queueDownloads.isNotEmpty()) {
-                    val hasDownloading = queueDownloads.any { (liveProgress[it.id]?.status ?: it.status) == DownloadStatus.DOWNLOADING }
+                    val hasDownloading = queueDownloads.any {
+                        (liveProgress[it.id]?.status ?: it.status) == DownloadStatus.DOWNLOADING
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TextButton(
+                        Surface(
                             onClick = {
                                 if (hasDownloading) viewModel.pauseAllDownloads() else viewModel.resumeAllDownloads()
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp).testTag("home_toggle_all_downloads_btn")
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElegantDarkSurface,
+                            border = BorderStroke(1.dp, ElegantDarkBorder),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("home_toggle_all_downloads_btn")
                         ) {
-                            Icon(
-                                imageVector = if (hasDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                tint = ElegantLavender,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (hasDownloading) "Pause All" else "Resume All",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = ElegantLavender
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (hasDownloading) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = ElegantLavender,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (hasDownloading) "Pause" else "Resume",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ElegantLavender,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
 
-                        TextButton(
+                        Surface(
                             onClick = onNavigateToQueue,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            modifier = Modifier.height(28.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElegantDeepPlum.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                            modifier = Modifier.height(32.dp)
                         ) {
-                            Text(
-                                text = "Queue Manager →",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                ),
-                                color = ElegantTextSecondary
-                            )
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Queue",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ElegantTextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = ElegantLavender,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -820,9 +831,9 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("home_empty_downloads_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface.copy(alpha = 0.6f)),
-                    border = BorderStroke(1.dp, ElegantDarkBorder.copy(alpha = 0.5f))
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
+                    border = BorderStroke(1.dp, ElegantDarkBorder)
                 ) {
                     Row(
                         modifier = Modifier
@@ -832,9 +843,10 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Surface(
-                            shape = CircleShape,
-                            color = ElegantDeepPlum.copy(alpha = 0.5f),
-                            modifier = Modifier.size(44.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            color = ElegantDeepPlum.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.25f)),
+                            modifier = Modifier.size(46.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -850,15 +862,14 @@ fun HomeScreen(
                             Text(
                                 text = "No active downloads",
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
+                                    fontWeight = FontWeight.Bold
                                 ),
                                 color = ElegantTextPrimary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Paste a video link above and tap download to track real-time progress here.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                text = "Paste a link above to monitor real-time download speed and progress here.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ElegantTextSecondary
                             )
                         }
@@ -866,7 +877,6 @@ fun HomeScreen(
                 }
             }
         } else {
-            // Render each active download progress item
             items(
                 items = queueDownloads,
                 key = { it.id }
@@ -890,7 +900,19 @@ fun HomeScreen(
         }
     }
 
-    // 🤖 AI Summary Dialog
+    // Batch Download Dialog directly from Home
+    if (isBatchDialogOpen) {
+        BatchDownloadDialog(
+            viewModel = viewModel,
+            onDismiss = { viewModel.closeBatchDialog() },
+            onNavigateToQueue = {
+                viewModel.closeBatchDialog()
+                onNavigateToQueue()
+            }
+        )
+    }
+
+    // AI Summary Dialog
     if (aiSummary != null || isAiSummaryLoading || !aiSummaryError.isNullOrBlank()) {
         AiSummaryDialog(
             isLoading = isAiSummaryLoading,
@@ -899,13 +921,17 @@ fun HomeScreen(
             onDismiss = { viewModel.clearAiSummary() },
             onRetry = {
                 (analysisState as? AnalysisUiState.Success)?.let { success ->
-                    viewModel.summarizeVideoWithAi(success.metadata.title, success.metadata.author, success.metadata.sourcePlatform)
+                    viewModel.summarizeVideoWithAi(
+                        success.metadata.title,
+                        success.metadata.author,
+                        success.metadata.sourcePlatform
+                    )
                 }
             }
         )
     }
 
-    // 💬 AI Assistant In-App Chat Bottom Sheet
+    // AI Assistant Bottom Sheet
     if (showAiChatSheet) {
         AiAssistantBottomSheet(
             messages = aiChatMessages,
@@ -916,5 +942,56 @@ fun HomeScreen(
             onClearChat = { viewModel.clearAiChat() },
             onDismiss = { showAiChatSheet = false }
         )
+    }
+}
+
+@Composable
+private fun FormatSegmentTab(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) ElegantDeepPlum else ElegantDarkBg,
+        label = "segment_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) ElegantLavender else ElegantTextSecondary,
+        label = "segment_fg"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        border = if (selected) BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.55f)) else null,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

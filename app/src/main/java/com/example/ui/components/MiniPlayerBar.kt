@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.MediaType
 import com.example.media.MediaTrack
-import com.example.ui.theme.ElegantDarkBorder
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantLavender
@@ -89,18 +92,17 @@ fun MiniPlayerBar(
                     .testTag("mini_player_bar"),
                 color = ElegantDarkCard,
                 shape = RoundedCornerShape(16.dp),
-                shadowElevation = 8.dp,
-                border = androidx.compose.foundation.BorderStroke(1.dp, ElegantDarkBorder)
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.3f))
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Thin progress line on top of mini player
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(2.5.dp),
-                        color = ElegantLavender,
-                        trackColor = Color.Transparent
+                        color = AccentCyan,
+                        trackColor = ElegantDeepPlum
                     )
 
                     Row(
@@ -122,7 +124,8 @@ fun MiniPlayerBar(
                                 AsyncImage(
                                     model = track.artworkUri,
                                     contentDescription = null,
-                                    modifier = Modifier.size(42.dp)
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             } else {
                                 Icon(
@@ -161,68 +164,69 @@ fun MiniPlayerBar(
                             )
                         }
 
-                        // Skip Previous
-                        IconButton(
-                            onClick = onSkipPrevious,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("mini_player_skip_previous")
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.SkipPrevious,
-                                contentDescription = "Previous",
-                                tint = ElegantTextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = onSkipPrevious,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("mini_player_skip_previous")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SkipPrevious,
+                                    contentDescription = "Previous",
+                                    tint = ElegantTextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                        Spacer(modifier = Modifier.width(2.dp))
+                            IconButton(
+                                onClick = onPlayPause,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(ElegantLavender)
+                                    .testTag("mini_player_play_pause")
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color(0xFF0B0D14),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
 
-                        // Play/Pause Action
-                        IconButton(
-                            onClick = onPlayPause,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(ElegantLavender.copy(alpha = 0.2f))
-                                .testTag("mini_player_play_pause")
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = ElegantLavender,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = onSkipNext,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("mini_player_skip_next")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SkipNext,
+                                    contentDescription = "Next",
+                                    tint = ElegantTextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                        Spacer(modifier = Modifier.width(2.dp))
-
-                        // Skip Next
-                        IconButton(
-                            onClick = onSkipNext,
-                            modifier = Modifier.size(32.dp).testTag("mini_player_skip_next")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SkipNext,
-                                contentDescription = "Next",
-                                tint = ElegantTextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(2.dp))
-
-                        // Close mini player
-                        IconButton(
-                            onClick = onClose,
-                            modifier = Modifier.size(30.dp).testTag("mini_player_close")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close",
-                                tint = ElegantTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            IconButton(
+                                onClick = onClose,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("mini_player_close")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close",
+                                    tint = ElegantTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }

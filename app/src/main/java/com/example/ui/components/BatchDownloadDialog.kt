@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -263,59 +265,77 @@ fun BatchDownloadDialog(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Smart Import from Clipboard Button
-                            Button(
-                                onClick = {
-                                    viewModel.importFromClipboard(autoAnalyze = true)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElegantLavender,
-                                    contentColor = ElegantDeepPlum
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("batch_import_clipboard_button")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentPaste,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (detectedClipboardUrls.isNotEmpty()) "Import Clipboard (${detectedClipboardUrls.size})" else "Import Clipboard",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                // Smart Import from Clipboard Button
+                                Button(
+                                    onClick = {
+                                        viewModel.importFromClipboard(autoAnalyze = true)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ElegantLavender,
+                                        contentColor = Color(0xFF0B0D14)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .testTag("batch_import_clipboard_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentPaste,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (detectedClipboardUrls.isNotEmpty()) {
+                                            "Clipboard (${detectedClipboardUrls.size})"
+                                        } else {
+                                            "Clipboard"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                // Import .txt file
+                                OutlinedButton(
+                                    onClick = { filePickerLauncher.launch("text/*") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ElegantDarkBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElegantTextPrimary),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .testTag("batch_import_file_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FileUpload,
+                                        contentDescription = null,
+                                        tint = ElegantLavender,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Import .txt",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
 
-                            // Import .txt file
-                            OutlinedButton(
-                                onClick = { filePickerLauncher.launch("text/*") },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, ElegantDarkBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElegantTextPrimary),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("batch_import_file_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.FileUpload,
-                                    contentDescription = null,
-                                    tint = ElegantLavender,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Import .txt", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            // Parse / Add Button
+                            // Parse / Add Button (clean full-width row so it never clips)
                             Button(
                                 onClick = {
                                     keyboardController?.hide()
@@ -327,21 +347,31 @@ fun BatchDownloadDialog(
                                 enabled = inputUrlsText.isNotBlank() || batchItems.any { it.status == BatchItemStatus.IDLE },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElegantDarkSurface,
-                                    contentColor = ElegantLavender
+                                    containerColor = ElegantDeepPlum,
+                                    contentColor = ElegantLavender,
+                                    disabledContainerColor = ElegantDarkBg,
+                                    disabledContentColor = ElegantTextMuted
                                 ),
-                                border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.5f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("batch_add_links_button")
+                                border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.4f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .testTag("batch_add_links_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Search,
                                     contentDescription = null,
-                                    tint = ElegantLavender,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Parse", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Parse Links & Preview",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -363,13 +393,16 @@ fun BatchDownloadDialog(
                         ) {
                             Text(
                                 text = if (duplicatesCount > 0) {
-                                    "✨ ${batchItems.size} Unique Links Ready • $duplicatesCount Duplicates Removed"
+                                    "${batchItems.size} Unique Links • $duplicatesCount Duplicates Removed"
                                 } else {
-                                    "✨ ${batchItems.size} Links in Batch Queue"
+                                    "${batchItems.size} Links in Batch Queue"
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (duplicatesCount > 0) ElegantLavender else ElegantTextSecondary,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
 
                             if (duplicatesCount > 0) {
@@ -392,20 +425,27 @@ fun BatchDownloadDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Preset Selection Bar
+                // Preset Selection Bar (horizontally scrollable to avoid overflow)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Quality Preset:",
+                        text = "Preset:",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = ElegantTextSecondary,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         BatchQualityPreset.values().forEach { preset ->
                             val isSelected = qualityPreset == preset
                             Surface(
@@ -421,10 +461,12 @@ fun BatchDownloadDialog(
                                     text = preset.title,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 10.sp
+                                        fontSize = 11.sp
                                     ),
                                     color = if (isSelected) ElegantLavender else ElegantTextMuted,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }

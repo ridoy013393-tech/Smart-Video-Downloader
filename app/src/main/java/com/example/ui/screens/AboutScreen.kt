@@ -111,45 +111,12 @@ fun AboutScreen(
             .fillMaxSize()
             .background(ElegantDarkBg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("about_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-
-        // Top Navigation Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onNavigateBack,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(ElegantDarkSurface)
-                    .testTag("about_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = ElegantTextPrimary
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Text(
-                text = "About & Developer",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                ),
-                color = ElegantTextPrimary
-            )
-        }
-
-        // Hero App Header Card
+        // Hero App Header Card (AppHeader handles title & back navigation)
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -566,7 +533,7 @@ fun AboutScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("EMAIL SUPPORT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Email Support", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
 
                     Button(
@@ -589,7 +556,7 @@ fun AboutScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("REPORT BUG", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Report Bug", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }

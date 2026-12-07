@@ -5,9 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,28 +20,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -50,22 +55,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDarkSurface
-import com.example.ui.theme.ElegantDarkSurfaceVariant
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantErrorContainer
 import com.example.ui.theme.ElegantLavender
+import com.example.ui.theme.ElegantPlumContainer
+import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
 
 @Composable
 fun AppHeader(
-    title: String = "Smart Video Downloader",
+    title: String = "Smart Downloader",
+    subtitle: String? = null,
+    onBackClick: (() -> Unit)? = null,
+    onBotClick: (() -> Unit)? = null,
+    isBotActive: Boolean = false,
     onSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -74,82 +85,166 @@ fun AppHeader(
         color = ElegantDarkBg,
         tonalElevation = 0.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // App Logo Badge - Compact and clean
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ElegantLavender),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = "App Logo",
-                        tint = ElegantDeepPlum,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    if (onBackClick != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElegantDarkSurface,
+                            border = BorderStroke(1.dp, ElegantDarkBorder),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            IconButton(
+                                onClick = onBackClick,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("header_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = ElegantTextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(ElegantLavender, AccentCyan)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = "App Logo",
+                                tint = ElegantDarkBg,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            letterSpacing = 0.sp
-                        ),
-                        color = ElegantTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "SMART DOWNLOADER",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 9.sp,
-                            letterSpacing = 1.sp
-                        ),
-                        color = ElegantTextSecondary
-                    )
-                }
-            }
-
-            if (onSettingsClick != null) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(ElegantDarkSurface)
-                        .border(1.dp, ElegantDarkBorder, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    IconButton(
-                        onClick = onSettingsClick,
-                        modifier = Modifier.size(36.dp).testTag("header_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = "About & Settings",
-                            tint = ElegantTextMuted,
-                            modifier = Modifier.size(18.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = ElegantTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = ElegantTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onBotClick != null) {
+                        Surface(
+                            onClick = onBotClick,
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElegantDarkSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isBotActive) ElegantSuccess.copy(alpha = 0.45f) else ElegantDarkBorder
+                            ),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("header_bot_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SmartToy,
+                                    contentDescription = "Telegram Bot",
+                                    tint = if (isBotActive) ElegantSuccess else ElegantLavender,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Bot",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = ElegantTextPrimary
+                                )
+                                if (isBotActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(ElegantSuccess)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (onSettingsClick != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ElegantDarkSurface,
+                            border = BorderStroke(1.dp, ElegantDarkBorder),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(
+                                onClick = onSettingsClick,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("header_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = ElegantTextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = ElegantDarkBorder.copy(alpha = 0.5f)
+            )
         }
     }
 }
@@ -175,14 +270,14 @@ fun ClipboardDetectedBanner(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
                 .testTag("clipboard_banner"),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(
-                containerColor = ElegantDeepPlum
+                containerColor = ElegantDarkCard
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.4f))
         ) {
             Column(
                 modifier = Modifier
@@ -195,14 +290,16 @@ fun ClipboardDetectedBanner(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(ElegantLavender),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ElegantDeepPlum),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (detectedCount > 1) "⚡" else "🎬",
-                            fontSize = 18.sp
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            tint = ElegantLavender,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
@@ -211,38 +308,40 @@ fun ClipboardDetectedBanner(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
-                                detectedCount > 1 && isNewDetection -> "New Links Detected ($detectedCount links)"
+                                detectedCount > 1 && isNewDetection -> "New Links Detected ($detectedCount)"
                                 detectedCount > 1 -> "$detectedCount Links Detected"
-                                isNewDetection -> "New Link Detected"
-                                else -> "Video Link Detected"
+                                isNewDetection -> "New Video Link Detected"
+                                else -> "Clipboard Link Ready"
                             },
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                fontWeight = FontWeight.Bold
                             ),
-                            color = ElegantTextPrimary
+                            color = ElegantTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (detectedCount > 1) {
                                 if (duplicatesCount > 0) {
-                                    "$detectedCount Unique Links Ready • $duplicatesCount Duplicates Removed"
+                                    "$detectedCount unique links • $duplicatesCount duplicates skipped"
                                 } else {
-                                    "$detectedCount valid video links extracted from clipboard"
+                                    "$detectedCount video links ready for batch download"
                                 }
                             } else {
-                                "Clipboard থেকে ভিডিও লিংক পাওয়া গেছে। Download করতে চান?"
+                                "Tap below to analyze and choose quality"
                             },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp
-                            ),
-                            color = ElegantLavender.copy(alpha = 0.9f)
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElegantTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp).testTag("clipboard_dismiss_icon")
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("clipboard_dismiss_icon")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -255,12 +354,11 @@ fun ClipboardDetectedBanner(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // URL Display Container
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = ElegantDarkBg.copy(alpha = 0.65f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ElegantDarkBorder)
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElegantDarkBg,
+                    border = BorderStroke(1.dp, ElegantDarkBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -269,14 +367,14 @@ fun ClipboardDetectedBanner(
                         Icon(
                             imageVector = Icons.Filled.Link,
                             contentDescription = null,
-                            tint = ElegantLavender,
-                            modifier = Modifier.size(16.dp)
+                            tint = AccentCyan,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (detectedCount > 1) "$detectedCount videos ready for 1-tap batch import" else detectedUrl,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = ElegantTextPrimary.copy(alpha = 0.85f),
+                            text = if (detectedCount > 1) "$detectedCount links queued for batch import" else detectedUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElegantTextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -285,29 +383,26 @@ fun ClipboardDetectedBanner(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    androidx.compose.material3.OutlinedButton(
+                    OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .weight(0.9f)
-                            .height(42.dp)
+                            .weight(0.85f)
+                            .height(40.dp)
                             .testTag("clipboard_dismiss_button"),
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            contentColor = ElegantTextPrimary
-                        )
+                        border = BorderStroke(1.dp, ElegantDarkBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElegantTextSecondary),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text(
-                            text = "DISMISS",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp
-                            )
+                            text = "Dismiss",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -316,21 +411,20 @@ fun ClipboardDetectedBanner(
                             onClick = onImportAllClick,
                             modifier = Modifier
                                 .weight(1.1f)
-                                .height(42.dp)
+                                .height(40.dp)
                                 .testTag("clipboard_import_all_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElegantLavender,
-                                contentColor = ElegantDeepPlum
-                            )
+                                containerColor = ElegantPlumContainer,
+                                contentColor = ElegantLavender
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Text(
-                                text = "IMPORT ALL",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    letterSpacing = 0.5.sp
-                                )
+                                text = "Import All",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -339,14 +433,15 @@ fun ClipboardDetectedBanner(
                         Button(
                             onClick = onDownloadAllClick,
                             modifier = Modifier
-                                .weight(1.2f)
-                                .height(42.dp)
+                                .weight(1.25f)
+                                .height(40.dp)
                                 .testTag("clipboard_download_all_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElegantLavender,
                                 contentColor = ElegantDeepPlum
-                            )
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Download,
@@ -355,11 +450,10 @@ fun ClipboardDetectedBanner(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "DOWNLOAD ALL",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
+                                text = "Download All",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     } else if (detectedCount <= 1) {
@@ -367,26 +461,26 @@ fun ClipboardDetectedBanner(
                             onClick = { onPasteClick(detectedUrl) },
                             modifier = Modifier
                                 .weight(1.3f)
-                                .height(42.dp)
+                                .height(40.dp)
                                 .testTag("clipboard_download_now_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ElegantLavender,
                                 contentColor = ElegantDeepPlum
-                            )
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Download,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "DOWNLOAD NOW",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
-                                )
+                                text = "Download Now",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -410,12 +504,12 @@ fun NetworkOfflineBanner(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(vertical = 4.dp),
             colors = CardDefaults.cardColors(
                 containerColor = ElegantErrorContainer
             ),
             shape = RoundedCornerShape(14.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ElegantError.copy(alpha = 0.4f))
+            border = BorderStroke(1.dp, ElegantError.copy(alpha = 0.45f))
         ) {
             Row(
                 modifier = Modifier
@@ -427,11 +521,11 @@ fun NetworkOfflineBanner(
                     imageVector = Icons.Filled.WifiOff,
                     contentDescription = "No Internet",
                     tint = ElegantError,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "No Internet Connection — ইন্টারনেট সংযোগ বিচ্ছিন্ন",
+                    text = "No internet connection. Downloads will resume automatically.",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = ElegantError
                 )
@@ -452,33 +546,41 @@ fun EmptyStateView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .size(60.dp)
+                .size(76.dp)
                 .clip(CircleShape)
-                .background(ElegantDarkSurface)
-                .border(1.dp, ElegantDarkBorder, CircleShape),
+                .background(ElegantDeepPlum.copy(alpha = 0.35f))
+                .border(1.dp, ElegantLavender.copy(alpha = 0.25f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = ElegantLavender,
-                modifier = Modifier.size(28.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(ElegantDarkSurface)
+                    .border(1.dp, ElegantDarkBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = ElegantLavender,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold
             ),
             color = ElegantTextPrimary,
             textAlign = TextAlign.Center
@@ -489,29 +591,30 @@ fun EmptyStateView(
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                lineHeight = 16.sp
+                lineHeight = 18.sp
             ),
             color = ElegantTextSecondary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 16.dp)
+            modifier = Modifier.widthIn(max = 280.dp)
         )
 
         if (actionButtonText != null && onActionClick != null) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
             Button(
                 onClick = onActionClick,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ElegantLavender,
                     contentColor = ElegantDeepPlum
-                )
+                ),
+                modifier = Modifier.height(42.dp)
             ) {
                 Text(
                     text = actionButtonText,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

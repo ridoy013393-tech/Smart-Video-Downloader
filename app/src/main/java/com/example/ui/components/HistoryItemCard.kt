@@ -19,8 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -28,7 +26,6 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -61,6 +58,7 @@ import com.example.data.local.DownloadEntity
 import com.example.data.model.MediaType
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
+import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDarkSurface
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantError
@@ -89,25 +87,29 @@ fun HistoryItemCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable { onPlay(entity) }
             .testTag("history_item_${entity.id}"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = ElegantDarkSurface
+            containerColor = ElegantDarkCard
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, if (entity.isFavorite) WarningAmber.copy(alpha = 0.4f) else ElegantDarkBorder)
+        border = BorderStroke(
+            1.dp,
+            if (entity.isFavorite) WarningAmber.copy(alpha = 0.45f) else ElegantDarkBorder
+        )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Thumbnail with Play overlay (compact & neat)
+            // Thumbnail with Play overlay
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(54.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ElegantDarkBg)
                     .border(1.dp, ElegantDarkBorder, RoundedCornerShape(12.dp)),
@@ -120,12 +122,11 @@ fun HistoryItemCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    // Play icon overlay
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f)),
+                            .background(Color.Black.copy(alpha = 0.65f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -144,15 +145,14 @@ fun HistoryItemCard(
                     )
                 }
 
-                // Favorite badge over thumbnail
                 if (entity.isFavorite) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(2.dp)
+                            .padding(3.dp)
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.7f)),
+                            .background(Color.Black.copy(alpha = 0.75f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -165,98 +165,76 @@ fun HistoryItemCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-            // Details Column
+            // Details Column (single-line ellipsized metadata prevents wrapping)
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = entity.title,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = 14.sp
                     ),
                     color = ElegantTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(2.dp))
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         color = ElegantDeepPlum,
-                        shape = RoundedCornerShape(4.dp)
+                        shape = RoundedCornerShape(5.dp)
                     ) {
                         Text(
                             text = entity.format.uppercase(),
                             color = ElegantLavender,
-                            fontSize = 8.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
 
-                    Text(
-                        text = "•",
-                        color = ElegantTextSecondary,
-                        fontSize = 9.sp
-                    )
-
-                    Text(
-                        text = FileUtils.formatFileSize(entity.downloadedBytes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ElegantTextSecondary,
-                        fontSize = 10.sp
-                    )
-
-                    if (!entity.quality.isNullOrBlank()) {
-                        Text(
-                            text = "•",
-                            color = ElegantTextSecondary,
-                            fontSize = 9.sp
-                        )
-                        Text(
-                            text = entity.quality,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ElegantTextSecondary,
-                            fontSize = 10.sp
-                        )
+                    val metaSummary = buildString {
+                        append(FileUtils.formatFileSize(entity.downloadedBytes))
+                        if (!entity.quality.isNullOrBlank()) {
+                            append(" • ")
+                            append(entity.quality)
+                        }
+                        append(" • ")
+                        append(FileUtils.formatDateTime(entity.completedAt ?: entity.createdAt))
                     }
 
                     Text(
-                        text = "•",
-                        color = ElegantTextMuted,
-                        fontSize = 9.sp
-                    )
-
-                    Text(
-                        text = FileUtils.formatDateTime(entity.completedAt ?: entity.createdAt),
+                        text = metaSummary,
                         style = MaterialTheme.typography.bodySmall,
-                        color = ElegantTextMuted,
-                        fontSize = 9.sp,
-                        maxLines = 1
+                        color = ElegantTextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
-            // Action Buttons: Compact Play + Favorite + Menu
+            // Action Buttons: Favorite + Play + Menu
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (onToggleFavorite != null) {
                     IconButton(
                         onClick = { onToggleFavorite(entity) },
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(36.dp)
                             .testTag("favorite_button_${entity.id}")
                     ) {
                         Icon(
@@ -268,32 +246,34 @@ fun HistoryItemCard(
                     }
                 }
 
-                // Quick Play Button - Clean and proportionate
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(ElegantLavender),
                     contentAlignment = Alignment.Center
                 ) {
                     IconButton(
                         onClick = { onPlay(entity) },
-                        modifier = Modifier.size(32.dp).testTag("play_button_${entity.id}")
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("play_button_${entity.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = "Play",
-                            tint = ElegantDeepPlum,
-                            modifier = Modifier.size(18.dp)
+                            tint = Color(0xFF0B0D14),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // More Options Menu
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.size(32.dp).testTag("more_menu_${entity.id}")
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("more_menu_${entity.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
@@ -304,100 +284,100 @@ fun HistoryItemCard(
                     }
 
                     DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier.background(ElegantDarkSurface)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Play Video / Audio", color = ElegantTextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = ElegantLavender)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onPlay(entity)
-                        }
-                    )
-
-                    if (onToggleFavorite != null) {
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        modifier = Modifier.background(ElegantDarkSurface)
+                    ) {
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (entity.isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                    color = if (entity.isFavorite) WarningAmber else ElegantTextPrimary
-                                )
-                            },
+                            text = { Text("Play Video / Audio", color = ElegantTextPrimary) },
                             leadingIcon = {
-                                Icon(
-                                    if (entity.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (entity.isFavorite) WarningAmber else ElegantLavender
-                                )
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = ElegantLavender)
                             },
                             onClick = {
                                 showMenu = false
-                                onToggleFavorite(entity)
+                                onPlay(entity)
+                            }
+                        )
+
+                        if (onToggleFavorite != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (entity.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                        color = if (entity.isFavorite) WarningAmber else ElegantTextPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (entity.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = if (entity.isFavorite) WarningAmber else ElegantLavender
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onToggleFavorite(entity)
+                                }
+                            )
+                        }
+
+                        DropdownMenuItem(
+                            text = { Text("Share File", color = ElegantTextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Share, contentDescription = null, tint = ElegantLavender)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onShare(entity)
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Rename File", color = ElegantTextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, tint = ElegantLavender)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onRename(entity)
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("File Info", color = ElegantTextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Info, contentDescription = null, tint = ElegantLavender)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onInfo(entity)
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Redownload", color = ElegantTextPrimary) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = ElegantLavender)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onRedownload(entity)
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = ElegantError) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = ElegantError)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onDelete(entity)
                             }
                         )
                     }
-
-                    DropdownMenuItem(
-                        text = { Text("Share File", color = ElegantTextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Share, contentDescription = null, tint = ElegantLavender)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onShare(entity)
-                        }
-                    )
-
-                    DropdownMenuItem(
-                        text = { Text("Rename File", color = ElegantTextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, tint = ElegantLavender)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onRename(entity)
-                        }
-                    )
-
-                    DropdownMenuItem(
-                        text = { Text("File Info", color = ElegantTextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Info, contentDescription = null, tint = ElegantLavender)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onInfo(entity)
-                        }
-                    )
-
-                    DropdownMenuItem(
-                        text = { Text("Redownload", color = ElegantTextPrimary) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, tint = ElegantLavender)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onRedownload(entity)
-                        }
-                    )
-
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = ElegantError) },
-                        leadingIcon = {
-                            Icon(Icons.Filled.Delete, contentDescription = null, tint = ElegantError)
-                        },
-                        onClick = {
-                            showMenu = false
-                            onDelete(entity)
-                        }
-                    )
                 }
             }
         }
     }
-}
 }

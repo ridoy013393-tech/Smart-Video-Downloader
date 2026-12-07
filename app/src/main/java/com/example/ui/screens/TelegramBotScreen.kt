@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -150,84 +152,11 @@ fun TelegramBotScreen(
         modifier = modifier
             .fillMaxSize()
             .background(ElegantDarkBg)
-            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("telegram_bot_screen"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Top Header
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onNavigateBack,
-                    modifier = Modifier.size(38.dp).testTag("telegram_back_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = ElegantLavender
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Telegram Downloader Bot",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp
-                            ),
-                            color = ElegantTextPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isPolling) ElegantSuccess else ElegantTextMuted)
-                        )
-                    }
-                    Text(
-                        text = "Send YouTube & TikTok links to your bot for auto download",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = ElegantTextSecondary
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        isCheckingConnection = true
-                        viewModel.testTelegramBotConnection { success, message ->
-                            isCheckingConnection = false
-                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    if (isCheckingConnection) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = ElegantLavender,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Refresh",
-                            tint = ElegantLavender
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Hero Bot Status Card
+        // 1. Hero Bot Status Card (AppHeader handles title & back navigation)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -291,32 +220,72 @@ fun TelegramBotScreen(
                             }
                         }
 
-                        // Status Badge
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isPolling) ElegantSuccess.copy(alpha = 0.18f) else ElegantDarkBorder.copy(alpha = 0.4f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isPolling) ElegantSuccess.copy(alpha = 0.6f) else ElegantDarkBorder
-                            )
+                        // Status Badge + Connection Test Button
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isPolling) ElegantSuccess.copy(alpha = 0.16f) else ElegantDarkBg,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isPolling) ElegantSuccess.copy(alpha = 0.55f) else ElegantDarkBorder
+                                )
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isPolling) ElegantSuccess else ElegantTextMuted)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isPolling) "LIVE LISTENING" else "OFFLINE",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isPolling) ElegantSuccess else ElegantTextMuted,
-                                    fontSize = 10.sp
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isPolling) ElegantSuccess else ElegantTextMuted)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isPolling) "LIVE" else "OFFLINE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isPolling) ElegantSuccess else ElegantTextMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ElegantDarkBg,
+                                border = BorderStroke(1.dp, ElegantDarkBorder),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        isCheckingConnection = true
+                                        viewModel.testTelegramBotConnection { _, message ->
+                                            isCheckingConnection = false
+                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    if (isCheckingConnection) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            color = ElegantLavender,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = "Test Connection",
+                                            tint = ElegantLavender,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -411,7 +380,7 @@ fun TelegramBotScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open @Permission51_bot", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Open Bot", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
 
                         OutlinedButton(
@@ -1027,34 +996,42 @@ fun TelegramBotScreen(
         // Filter Chips
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
                     selected = selectedLogFilter == "ALL",
                     onClick = { selectedLogFilter = "ALL" },
-                    label = { Text("All (${activityLogs.size})", fontSize = 11.sp) },
+                    label = { Text("All (${activityLogs.size})", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElegantLavender,
-                        selectedLabelColor = ElegantDeepPlum
+                        selectedLabelColor = ElegantDeepPlum,
+                        containerColor = ElegantDarkSurface,
+                        labelColor = ElegantTextSecondary
                     )
                 )
                 FilterChip(
                     selected = selectedLogFilter == "DOWNLOADS",
                     onClick = { selectedLogFilter = "DOWNLOADS" },
-                    label = { Text("Downloads", fontSize = 11.sp) },
+                    label = { Text("Downloads", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElegantLavender,
-                        selectedLabelColor = ElegantDeepPlum
+                        selectedLabelColor = ElegantDeepPlum,
+                        containerColor = ElegantDarkSurface,
+                        labelColor = ElegantTextSecondary
                     )
                 )
                 FilterChip(
                     selected = selectedLogFilter == "ERRORS",
                     onClick = { selectedLogFilter = "ERRORS" },
-                    label = { Text("Errors", fontSize = 11.sp) },
+                    label = { Text("Errors", fontSize = 11.sp, maxLines = 1, softWrap = false) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElegantError.copy(alpha = 0.2f),
-                        selectedLabelColor = ElegantError
+                        selectedLabelColor = ElegantError,
+                        containerColor = ElegantDarkSurface,
+                        labelColor = ElegantTextSecondary
                     )
                 )
             }
@@ -1242,21 +1219,30 @@ private fun CommandItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = cmd,
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    color = ElegantLavender
+                    color = ElegantLavender,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "• $desc",
                     fontSize = 11.sp,
-                    color = ElegantTextSecondary
+                    color = ElegantTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Icon(
                 imageVector = Icons.Filled.ContentCopy,

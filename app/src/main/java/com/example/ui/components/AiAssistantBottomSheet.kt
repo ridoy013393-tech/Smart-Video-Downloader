@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -30,14 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,8 +62,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkCard
@@ -95,11 +98,11 @@ fun AiAssistantBottomSheet(
     val listState = rememberLazyListState()
 
     val quickPrompts = listOf(
-        "🎬 এই ভিডিওর টাইটেল ক্লিন করো",
-        "📝 একটি ভাইরাল ক্যাপশন দাও",
-        "🏷️ টিকটক ট্রেন্ডিং হ্যাশট্যাগ কী?",
-        "🌐 বাংলা অনুবাদ করে বুঝিয়ে দাও",
-        "💡 কীভাবে রিল ডাউনলোড করব?"
+        "Clean this video title",
+        "Write a viral social caption",
+        "Suggest trending hashtags",
+        "Explain this topic simply",
+        "How to download reels fast?"
     )
 
     LaunchedEffect(messages.size) {
@@ -129,14 +132,17 @@ fun AiAssistantBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(ElegantDeepPlum, ElegantLavender)
+                                    listOf(ElegantDeepPlum, AccentCyan.copy(alpha = 0.5f))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -144,23 +150,26 @@ fun AiAssistantBottomSheet(
                         Icon(
                             imageVector = Icons.Default.Psychology,
                             contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            tint = ElegantLavender,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "🤖 AI Assistant",
+                                text = "AI Assistant",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ElegantTextPrimary
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                color = ElegantDeepPlum.copy(alpha = 0.4f),
-                                shape = RoundedCornerShape(6.dp)
+                                color = ElegantDeepPlum,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f))
                             ) {
                                 Text(
                                     text = "DeepSeek-v3",
@@ -172,7 +181,7 @@ fun AiAssistantBottomSheet(
                             }
                         }
                         Text(
-                            text = "স্মার্ট ভিডিও সামারি ও চ্যাট সহকারী",
+                            text = "Smart video summary, captions & chat helper",
                             style = MaterialTheme.typography.bodySmall,
                             color = ElegantTextMuted,
                             fontSize = 11.sp
@@ -185,7 +194,7 @@ fun AiAssistantBottomSheet(
                         IconButton(onClick = onClearChat) {
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Clear",
+                                contentDescription = "Clear Chat",
                                 tint = ElegantTextMuted
                             )
                         }
@@ -200,12 +209,7 @@ fun AiAssistantBottomSheet(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(ElegantDarkBorder)
-            )
+            HorizontalDivider(thickness = 1.dp, color = ElegantDarkBorder)
 
             // Message List
             Box(
@@ -216,38 +220,48 @@ fun AiAssistantBottomSheet(
                 if (messages.isEmpty()) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .align(Alignment.Center)
                             .padding(24.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = ElegantLavender,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(ElegantDeepPlum),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = ElegantLavender,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "স্বাগতম! আমি DeepSeek AI",
+                            text = "Ask DeepSeek AI",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = ElegantTextPrimary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "যেকোনো ভিডিও লিঙ্ক, টাইটেল ক্লিন, ক্যাপশন বা প্রশ্নের উত্তর জানতে মেসেজ পাঠান।",
+                            text = "Send any video link, title, or question to generate clean titles, captions, hashtags, and answers.",
                             style = MaterialTheme.typography.bodySmall,
                             color = ElegantTextMuted,
                             lineHeight = 18.sp,
-                            modifier = Modifier.padding(horizontal = 24.dp)
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 } else {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -259,7 +273,7 @@ fun AiAssistantBottomSheet(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(0.85f)
+                                        .fillMaxWidth(0.86f)
                                         .clip(
                                             RoundedCornerShape(
                                                 topStart = 16.dp,
@@ -271,8 +285,13 @@ fun AiAssistantBottomSheet(
                                         .background(if (isUser) ElegantDeepPlum else ElegantDarkCard)
                                         .border(
                                             1.dp,
-                                            if (isUser) ElegantLavender.copy(alpha = 0.3f) else ElegantDarkBorder,
-                                            RoundedCornerShape(16.dp)
+                                            if (isUser) ElegantLavender.copy(alpha = 0.35f) else ElegantDarkBorder,
+                                            RoundedCornerShape(
+                                                topStart = 16.dp,
+                                                topEnd = 16.dp,
+                                                bottomStart = if (isUser) 16.dp else 4.dp,
+                                                bottomEnd = if (isUser) 4.dp else 16.dp
+                                            )
                                         )
                                         .padding(14.dp)
                                 ) {
@@ -284,7 +303,7 @@ fun AiAssistantBottomSheet(
                                             lineHeight = 20.sp
                                         )
                                         if (!isUser) {
-                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.End
@@ -299,7 +318,7 @@ fun AiAssistantBottomSheet(
                                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                             val clip = ClipData.newPlainText("AI", msg.text)
                                                             clipboard.setPrimaryClip(clip)
-                                                            Toast.makeText(context, "মেসেজ কপি হয়েছে! ✅", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
                                                         }
                                                 )
                                             }
@@ -317,14 +336,14 @@ fun AiAssistantBottomSheet(
                                 ) {
                                     CircularProgressIndicator(
                                         color = ElegantLavender,
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "DeepSeek AI চিন্তা করছে...",
+                                        text = "Thinking...",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = ElegantLavender
+                                        color = AccentCyan
                                     )
                                 }
                             }
@@ -344,16 +363,18 @@ fun AiAssistantBottomSheet(
                     Surface(
                         color = ElegantDarkCard,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ElegantDarkBorder),
-                        modifier = Modifier.clickable {
-                            onSendMessage(prompt)
-                        }
+                        border = BorderStroke(1.dp, ElegantDarkBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSendMessage(prompt) }
                     ) {
                         Text(
                             text = prompt,
                             color = ElegantTextSecondary,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -370,10 +391,10 @@ fun AiAssistantBottomSheet(
                     value = inputText,
                     onValueChange = { inputText = it },
                     placeholder = {
-                        Text("এখানে প্রম্পট বা প্রশ্ন লিখুন...", color = ElegantTextMuted, fontSize = 14.sp)
+                        Text("Ask anything or paste a link...", color = ElegantTextMuted, fontSize = 14.sp)
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = ElegantDarkBg,
                         unfocusedContainerColor = ElegantDarkBg,
@@ -401,7 +422,8 @@ fun AiAssistantBottomSheet(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(if (inputText.isNotBlank() && !isLoading) ElegantDeepPlum else ElegantDarkCard)
+                        .background(if (inputText.isNotBlank() && !isLoading) ElegantLavender else ElegantDarkCard)
+                        .border(1.dp, ElegantDarkBorder, CircleShape)
                         .clickable(enabled = inputText.isNotBlank() && !isLoading) {
                             val text = inputText.trim()
                             inputText = ""
@@ -410,9 +432,9 @@ fun AiAssistantBottomSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Send,
+                        imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send",
-                        tint = if (inputText.isNotBlank() && !isLoading) Color.White else ElegantTextMuted,
+                        tint = if (inputText.isNotBlank() && !isLoading) Color(0xFF0B0D14) else ElegantTextMuted,
                         modifier = Modifier.size(20.dp)
                     )
                 }

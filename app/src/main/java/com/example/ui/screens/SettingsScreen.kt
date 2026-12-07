@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentPaste
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -124,32 +126,17 @@ fun SettingsScreen(
     val downloadDirectory = remember { FileUtils.getDownloadDirectory(context).absolutePath }
     val appVersion = remember { AppConfig.getDisplayVersion(context) }
 
+    val isTelegramPolling by viewModel.isTelegramPolling.collectAsStateWithLifecycle()
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ElegantDarkBg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("settings_screen"),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Page Title & Header
-        Column(modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 2.dp)) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp
-                ),
-                color = ElegantTextPrimary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Manage your download preferences, app appearance, and storage.",
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                color = ElegantTextSecondary
-            )
-        }
 
         // ==========================================
         // 1. DOWNLOAD SETTINGS
@@ -235,6 +222,23 @@ fun SettingsScreen(
                 subtitle = "$bufferSizeKb KB (Larger buffer boosts high-speed writes)",
                 onClick = { showBufferSizeDialog = true },
                 testTag = "setting_item_buffer_size"
+            )
+        }
+
+        // ==========================================
+        // 1B. INTEGRATIONS & BOT
+        // ==========================================
+        SettingsSection(title = "AUTOMATION & BOT") {
+            SettingsItem(
+                icon = Icons.Filled.SmartToy,
+                title = "Telegram Auto-Bot",
+                subtitle = if (isTelegramPolling) {
+                    "Live listening active • Auto-downloads sent links"
+                } else {
+                    "Configure background link downloading via Telegram"
+                },
+                onClick = onNavigateToBot,
+                testTag = "setting_item_telegram_bot"
             )
         }
 
@@ -611,16 +615,28 @@ private fun SettingsItem(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = ElegantTextPrimary
+                color = ElegantTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(1.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                 color = ElegantTextSecondary,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = ElegantTextMuted,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
