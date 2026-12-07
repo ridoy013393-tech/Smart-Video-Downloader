@@ -1,0 +1,321 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.core.content.FileProvider
+import com.example.data.model.AppUpdateInfo
+import com.example.data.model.SocialLinkItem
+import com.example.data.model.SocialSectionInfo
+import com.example.data.model.UpdateDownloadState
+import com.example.util.AppConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+
+class UpdateRepository(
+    private val context: Context,
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+) {
+    companion object {
+        private const val TAG = "UpdateRepository"
+    }
+
+    /**
+     * Checks Firebase Realtime Database for app update info.
+     * Supports both direct /app_update.json and root /.json format,
+     * handling both Array of Strings and single String release_notes.
+     */
+    suspend fun fetchUpdateInfo(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
+        try {
+            // First try /app_update.json, then fallback to /.json if needed
+            val primaryUrl = AppConfig.FIREBASE_UPDATE_URL
+            var bodyString = fetchHttpString(primaryUrl)
+
+            if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
+                val rootUrl = "${AppConfig.FIREBASE_DATABASE_URL}/.json"
+                bodyString = fetchHttpString(rootUrl)
+            }
+
+            if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
+                return@withContext Result.failure(Exception("No update info found on Firebase"))
+            }
+
+            val rootJson = JSONObject(bodyString)
+            val updateJson = if (rootJson.has("app_update")) {
+                rootJson.optJSONObject("app_update") ?: rootJson
+            } else {
+                rootJson
+            }
+
+            val versionCode = updateJson.optInt("latest_version_code", 1)
+            val versionName = updateJson.optString("latest_version_name", "1.0.0")
+            val downloadUrl = updateJson.optString("apk_download_url", "")
+            val isForce = updateJson.optBoolean("is_force_update", false)
+            val updateTitle = updateJson.optString("update_title", "")
+            val updateMessage = updateJson.optString("update_message", "")
+            val updateButtonText = updateJson.optString("update_button_text", "")
+            val laterButtonText = updateJson.optString("later_button_text", "")
+
+            // Handle release notes (can be JSON Array or String)
+            val notesList = mutableListOf<String>()
+            val releaseNotesFormatted: String = when {
+                updateJson.has("release_notes") && updateJson.optJSONArray("release_notes") != null -> {
+                    val arr = updateJson.getJSONArray("release_notes")
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "").trim()
+                        if (item.isNotBlank()) {
+                            notesList.add(item)
+                        }
+                    }
+                    notesList.joinToString("\n") { "• $it" }
+                }
+                updateJson.has("release_notes") -> {
+                    val str = updateJson.optString("release_notes", "").trim()
+                    if (str.isNotBlank()) {
+                        str.split("\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { notesList.add(it) }
+                    }
+                    str
+                }
+                else -> ""
+            }
+
+            val appUpdateInfo = AppUpdateInfo(
+                latestVersionCode = versionCode,
+                latestVersionName = versionName,
+                apkDownloadUrl = downloadUrl,
+                releaseNotes = releaseNotesFormatted,
+                isForceUpdate = isForce,
+                updateTitle = updateTitle,
+                updateMessage = updateMessage,
+                updateButtonText = updateButtonText,
+                laterButtonText = laterButtonText,
+                releaseNotesList = notesList
+            )
+
+            Result.success(appUpdateInfo)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking update", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches optional social links and social section info configured in Firebase
+     */
+    suspend fun fetchSocialSection(): Result<SocialSectionInfo> = withContext(Dispatchers.IO) {
+        try {
+            val rootUrl = "${AppConfig.FIREBASE_DATABASE_URL}/.json"
+            val bodyString = fetchHttpString(rootUrl) ?: return@withContext Result.failure(Exception("Empty Firebase data"))
+
+            val rootJson = JSONObject(bodyString)
+            val sectionJson = rootJson.optJSONObject("social_section")
+            val linksJson = rootJson.optJSONObject("social_links")
+
+            val sectionTitle = sectionJson?.optString("title", "আমাদের সাথে যুক্ত থাকুন ❤️") ?: "আমাদের সাথে যুক্ত থাকুন ❤️"
+            val sectionSubtitle = sectionJson?.optString("subtitle", "সর্বশেষ খবর, আপডেট ও ভিডিও পেতে আমাদের সোশ্যাল প্ল্যাটফর্মগুলোতে যুক্ত থাকুন।")
+                ?: "সর্বশেষ খবর, আপডেট ও ভিডিও পেতে আমাদের সোশ্যাল প্ল্যাটফর্মগুলোতে যুক্ত থাকুন।"
+            val sectionEnabled = sectionJson?.optBoolean("enabled", true) ?: true
+
+            val linkItems = mutableListOf<SocialLinkItem>()
+
+            linksJson?.let { lj ->
+                val platforms = listOf("telegram", "youtube", "facebook", "website")
+                for (p in platforms) {
+                    val pObj = lj.optJSONObject(p) ?: continue
+                    val enabled = pObj.optBoolean("enabled", true)
+                    val title = pObj.optString("title", p.replaceFirstChar { it.uppercase() })
+                    val username = pObj.optString("username", "")
+                    val url = pObj.optString("url", "")
+                    val desc = pObj.optString("description", "")
+
+                    if (url.isNotBlank()) {
+                        linkItems.add(
+                            SocialLinkItem(
+                                id = p,
+                                enabled = enabled,
+                                title = title,
+                                username = username,
+                                url = url,
+                                description = desc
+                            )
+                        )
+                    }
+                }
+            }
+
+            Result.success(
+                SocialSectionInfo(
+                    enabled = sectionEnabled,
+                    title = sectionTitle,
+                    subtitle = sectionSubtitle,
+                    links = linkItems
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun fetchHttpString(url: String): String? {
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .build()
+        val response = client.newCall(request).execute()
+        if (!response.isSuccessful) return null
+        return response.body?.string()
+    }
+
+    /**
+     * Checks if the received update is newer than the currently installed app
+     */
+    fun isUpdateAvailable(updateInfo: AppUpdateInfo): Boolean {
+        val currentBuild = AppConfig.getDisplayBuildNumber(context).toIntOrNull() ?: 1
+        return updateInfo.latestVersionCode > currentBuild && updateInfo.apkDownloadUrl.isNotBlank()
+    }
+
+    /**
+     * Downloads the APK file into app's cache directory with progress flow
+     */
+    fun downloadApk(downloadUrl: String, targetVersionName: String): Flow<UpdateDownloadState> = flow {
+        emit(UpdateDownloadState.Downloading(0, 0, 0, "0 KB/s"))
+
+        var inputStream: InputStream? = null
+        var outputStream: FileOutputStream? = null
+
+        try {
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val cleanVersion = targetVersionName.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+            val destinationFile = File(updatesDir, "SmartVideoDownloader_v$cleanVersion.apk")
+
+            if (destinationFile.exists()) {
+                destinationFile.delete()
+            }
+
+            val request = Request.Builder()
+                .url(downloadUrl)
+                .header("User-Agent", "SmartVideoDownloader-Updater/1.0")
+                .build()
+
+            val response = client.newCall(request).execute()
+            if (!response.isSuccessful) {
+                emit(UpdateDownloadState.Failed("Download failed: HTTP ${response.code}"))
+                return@flow
+            }
+
+            val body = response.body ?: run {
+                emit(UpdateDownloadState.Failed("Empty response from server"))
+                return@flow
+            }
+
+            val totalBytes = body.contentLength()
+            inputStream = body.byteStream()
+            outputStream = FileOutputStream(destinationFile)
+
+            val buffer = ByteArray(8192)
+            var bytesRead: Int
+            var totalBytesRead = 0L
+            var lastEmitTime = System.currentTimeMillis()
+            var bytesSinceLastEmit = 0L
+
+            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                outputStream.write(buffer, 0, bytesRead)
+                totalBytesRead += bytesRead
+                bytesSinceLastEmit += bytesRead
+
+                val now = System.currentTimeMillis()
+                val delta = now - lastEmitTime
+                if (delta >= 400 || totalBytesRead == totalBytes) {
+                    val speedBytesPerSec = if (delta > 0) (bytesSinceLastEmit * 1000) / delta else 0
+                    val speedFormatted = formatSpeed(speedBytesPerSec)
+                    val percent = if (totalBytes > 0) ((totalBytesRead * 100) / totalBytes).toInt() else 0
+
+                    emit(
+                        UpdateDownloadState.Downloading(
+                            progressPercent = percent.coerceIn(0, 100),
+                            downloadedBytes = totalBytesRead,
+                            totalBytes = totalBytes,
+                            speedFormatted = speedFormatted
+                        )
+                    )
+
+                    lastEmitTime = now
+                    bytesSinceLastEmit = 0L
+                }
+            }
+
+            outputStream.flush()
+
+            // Verify if downloaded file is a valid APK package before marking complete
+            val pkgInfo = context.packageManager.getPackageArchiveInfo(destinationFile.absolutePath, 0)
+            if (pkgInfo == null || destinationFile.length() < 100000) {
+                emit(UpdateDownloadState.Failed("Invalid APK: Download link did not return a valid APK file (Size: ${destinationFile.length()} bytes)"))
+                destinationFile.delete()
+            } else {
+                emit(UpdateDownloadState.Completed(destinationFile.absolutePath))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed downloading update APK", e)
+            emit(UpdateDownloadState.Failed(e.localizedMessage ?: "Unknown download error"))
+        } finally {
+            try { inputStream?.close() } catch (_: Exception) {}
+            try { outputStream?.close() } catch (_: Exception) {}
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /**
+     * Launches Android Package Installer for downloaded APK
+     */
+    fun installApk(apkPath: String): Boolean {
+        return try {
+            val file = File(apkPath)
+            if (!file.exists()) {
+                Log.e(TAG, "APK file not found: $apkPath")
+                return false
+            }
+
+            val uri: Uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to launch installer for APK", e)
+            false
+        }
+    }
+
+    private fun formatSpeed(bytesPerSec: Long): String {
+        return when {
+            bytesPerSec >= 1024 * 1024 -> String.format("%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
+            bytesPerSec >= 1024 -> String.format("%.0f KB/s", bytesPerSec / 1024.0)
+            else -> "$bytesPerSec B/s"
+        }
+    }
+}

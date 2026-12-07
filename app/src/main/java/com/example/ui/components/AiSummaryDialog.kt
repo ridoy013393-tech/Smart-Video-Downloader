@@ -1,0 +1,321 @@
+package com.example.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.remote.AiVideoSummary
+import com.example.ui.theme.ElegantDarkBg
+import com.example.ui.theme.ElegantDarkBorder
+import com.example.ui.theme.ElegantDarkCard
+import com.example.ui.theme.ElegantDarkSurface
+import com.example.ui.theme.ElegantDeepPlum
+import com.example.ui.theme.ElegantLavender
+import com.example.ui.theme.ElegantSuccess
+import com.example.ui.theme.ElegantTextMuted
+import com.example.ui.theme.ElegantTextPrimary
+import com.example.ui.theme.ElegantTextSecondary
+
+@Composable
+fun AiSummaryDialog(
+    isLoading: Boolean,
+    summary: AiVideoSummary?,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val context = LocalContext.current
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.dp, ElegantDarkBorder, RoundedCornerShape(24.dp)),
+            color = ElegantDarkSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(ElegantDeepPlum, ElegantLavender)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Psychology,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "🤖 AI Video Summary",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ElegantTextPrimary
+                            )
+                            Text(
+                                text = "Powered by DeepSeek-v3",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElegantLavender,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = ElegantTextMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Body Content
+                if (isLoading) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(
+                            color = ElegantLavender,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "DeepSeek AI ভিডিওটি বিশ্লেষণ করছে...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ElegantTextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "সারসংক্ষেপ ও সোশ্যাল ক্যাপশন তৈরি হচ্ছে",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElegantTextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                } else if (!errorMessage.isNullOrBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "⚠️ $errorMessage",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFFF8A80),
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = onRetry,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElegantDeepPlum),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("আবার চেষ্টা করুন", color = Color.White)
+                        }
+                    }
+                } else if (summary != null) {
+                    val scrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                    ) {
+                        // Title preview
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ElegantDarkBg)
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = summary.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElegantTextSecondary,
+                                maxLines = 2,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Summary Section
+                        Text(
+                            text = "📝 মূল সারসংক্ষেপ (Summary):",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ElegantLavender,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = summary.summary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ElegantTextPrimary,
+                            lineHeight = 20.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // Social Caption Section
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ElegantDarkCard)
+                                .border(1.dp, ElegantDarkBorder, RoundedCornerShape(12.dp))
+                                .padding(12.dp)
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "🏷️ Social Caption & Tags:",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ElegantSuccess,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = ClipData.newPlainText("Caption", summary.socialCaption)
+                                            clipboard.setPrimaryClip(clip)
+                                            Toast.makeText(context, "ক্যাপশন কপি করা হয়েছে! ✅", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Caption",
+                                            tint = ElegantLavender,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = summary.socialCaption,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ElegantTextPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        // Action Buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val fullCopy = "${summary.title}\n\n${summary.summary}\n\n${summary.socialCaption}"
+                                    val clip = ClipData.newPlainText("AI Summary", fullCopy)
+                                    clipboard.setPrimaryClip(clip)
+                                    Toast.makeText(context, "সম্পূর্ণ সামারি কপি করা হয়েছে! ✅", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = ElegantDeepPlum),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("কপি করুন", fontSize = 13.sp)
+                            }
+
+                            Button(
+                                onClick = onDismiss,
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = ElegantDarkBg),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("ঠিক আছে", color = ElegantTextSecondary, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

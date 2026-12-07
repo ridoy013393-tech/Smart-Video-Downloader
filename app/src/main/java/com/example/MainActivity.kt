@@ -1,0 +1,590 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.model.DownloadStatus
+import com.example.ui.MainViewModel
+import com.example.ui.components.AppHeader
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.navigation.Screen
+import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.DownloaderScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.ElegantDarkCard
+import com.example.ui.theme.ElegantDarkSurface
+import com.example.ui.theme.ElegantDeepPlum
+import com.example.ui.theme.ElegantLavender
+import com.example.ui.theme.ElegantTextMuted
+import com.example.ui.theme.ElegantTextPrimary
+import com.example.ui.theme.ElegantTextSecondary
+import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.WarningAmber
+import com.example.util.PermissionManager
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        handleIntent(intent)
+
+        setContent {
+            val appTheme by viewModel.theme.collectAsStateWithLifecycle()
+            var missingPermissions by remember {
+                mutableStateOf(PermissionManager.getMissingPermissions(this@MainActivity))
+            }
+
+            // Centralized Multiple Permissions Launcher (Storage, Media, Notifications)
+            val permissionsLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { _ ->
+                missingPermissions = PermissionManager.getMissingPermissions(this@MainActivity)
+            }
+
+            // On initial launch, check and prompt for any ungranted permissions
+            LaunchedEffect(Unit) {
+                val missing = PermissionManager.getMissingPermissions(this@MainActivity)
+                missingPermissions = missing
+                if (missing.isNotEmpty()) {
+                    permissionsLauncher.launch(missing.toTypedArray())
+                }
+            }
+
+            // Check permissions and clipboard every time app enters ON_RESUME lifecycle
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        val missing = PermissionManager.getMissingPermissions(this@MainActivity)
+                        missingPermissions = missing
+                        viewModel.checkClipboard(postNotificationIfApplicable = false)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
+
+            MyApplicationTheme(appTheme = appTheme) {
+                MainAppContent(
+                    viewModel = viewModel,
+                    missingPermissions = missingPermissions,
+                    onRequestPermissions = {
+                        val missing = PermissionManager.getMissingPermissions(this@MainActivity)
+                        if (missing.isNotEmpty()) {
+                            permissionsLauncher.launch(missing.toTypedArray())
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.checkClipboard(postNotificationIfApplicable = false)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            viewModel.checkClipboard(postNotificationIfApplicable = false)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+
+        when (intent.action) {
+            android.content.Intent.ACTION_SEND -> {
+                if (intent.type == "text/plain") {
+                    val sharedText = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+                    if (!sharedText.isNullOrBlank()) {
+                        viewModel.handleIncomingSharedUrl(sharedText, autoAnalyze = true)
+                    }
+                }
+            }
+            android.content.Intent.ACTION_SEND_MULTIPLE -> {
+                val stringList = intent.getStringArrayListExtra(android.content.Intent.EXTRA_TEXT)
+                if (!stringList.isNullOrEmpty()) {
+                    viewModel.handleIncomingSharedUrls(stringList, autoAnalyze = true)
+                }
+            }
+            android.content.Intent.ACTION_VIEW -> {
+                val detectedUrlExtra = intent.getStringExtra(com.example.data.downloader.NotificationHelper.EXTRA_DETECTED_URL)
+                if (!detectedUrlExtra.isNullOrBlank()) {
+                    val autoAnalyze = intent.getBooleanExtra(com.example.data.downloader.NotificationHelper.EXTRA_AUTO_ANALYZE, true)
+                    viewModel.handleIncomingSharedUrl(detectedUrlExtra, autoAnalyze = autoAnalyze)
+                } else {
+                    val dataUri = intent.data?.toString()
+                    if (!dataUri.isNullOrBlank()) {
+                        viewModel.handleIncomingSharedUrl(dataUri, autoAnalyze = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MainAppContent(
+    viewModel: MainViewModel,
+    missingPermissions: List<String>,
+    onRequestPermissions: () -> Unit
+) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val queueDownloads by viewModel.queueDownloads.collectAsStateWithLifecycle()
+    val favoriteDownloads by viewModel.favoriteDownloads.collectAsStateWithLifecycle()
+    val activeDownloadingCount = queueDownloads.count { it.status == DownloadStatus.DOWNLOADING }
+
+    val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsStateWithLifecycle()
+    val availableUpdateInfo by viewModel.availableUpdateInfo.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
+
+    val screens = listOf(
+        Screen.HOME,
+        Screen.DOWNLOADER,
+        Screen.PLAYER,
+        Screen.SETTINGS
+    )
+
+    // Background playback state from MediaPlaybackService
+    val currentTrack by com.example.service.MediaPlaybackService.currentTrack.collectAsStateWithLifecycle()
+    val isPlaying by com.example.service.MediaPlaybackService.isPlayingState.collectAsStateWithLifecycle()
+    val currentPositionMs by com.example.service.MediaPlaybackService.currentPositionMs.collectAsStateWithLifecycle()
+    val totalDurationMs by com.example.service.MediaPlaybackService.durationMs.collectAsStateWithLifecycle()
+
+    // Persistent video modal state that survives screen lock/unlock and orientation changes
+    var isVideoPlayerDismissed by rememberSaveable { mutableStateOf(false) }
+    var showPlayerModalForTrack by remember { mutableStateOf<com.example.media.MediaTrack?>(null) }
+
+    LaunchedEffect(currentTrack?.id) {
+        val trk = currentTrack
+        if (trk != null && trk.mediaType == com.example.data.model.MediaType.VIDEO) {
+            isVideoPlayerDismissed = false
+        }
+    }
+
+    val activeVideoTrack = if (!isVideoPlayerDismissed && currentTrack?.mediaType == com.example.data.model.MediaType.VIDEO) {
+        currentTrack
+    } else null
+
+    if (activeVideoTrack != null) {
+        // True Edge-to-Edge Pure Video Player (Zero background UI, Zero Scaffold leak, Immersive OLED canvas)
+        com.example.ui.components.FullscreenVideoPlayerDialog(
+            track = activeVideoTrack,
+            onDismiss = {
+                isVideoPlayerDismissed = true
+                com.example.service.MediaPlaybackService.instance?.pause()
+            },
+            onShare = {
+                activeVideoTrack.filePath?.let { path ->
+                    val file = java.io.File(path)
+                    if (file.exists()) {
+                        try {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "video/*"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Video"))
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        )
+    } else {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+            AppHeader(
+                title = when (currentRoute) {
+                    Screen.HOME.route -> "Smart Downloader"
+                    Screen.PLAYER.route -> "Media Player"
+                    Screen.DOWNLOADER.route -> "Downloader"
+                    Screen.BOT.route -> "Telegram Bot"
+                    Screen.SETTINGS.route -> "Settings"
+                    Screen.ABOUT.route -> "About & Developer"
+                    else -> "Smart Downloader"
+                },
+                onSettingsClick = if (currentRoute != Screen.SETTINGS.route && currentRoute != Screen.ABOUT.route) {
+                    { navController.navigate(Screen.SETTINGS.route) }
+                } else null
+            )
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Persistent Mini Player Bar above Navigation
+                com.example.ui.components.MiniPlayerBar(
+                    track = currentTrack,
+                    isPlaying = isPlaying,
+                    currentPositionMs = currentPositionMs,
+                    durationMs = totalDurationMs,
+                    onPlayPause = {
+                        val svc = com.example.service.MediaPlaybackService.instance
+                        if (isPlaying) svc?.pause() else svc?.resume()
+                    },
+                    onSkipPrevious = {
+                        com.example.service.MediaPlaybackService.instance?.skipToPrevious()
+                    },
+                    onSkipNext = {
+                        com.example.service.MediaPlaybackService.instance?.skipToNext()
+                    },
+                    onClose = {
+                        com.example.service.MediaPlaybackService.stopPlaybackService(context)
+                    },
+                    onClick = {
+                        showPlayerModalForTrack = currentTrack
+                    }
+                )
+
+                NavigationBar(
+                    containerColor = com.example.ui.theme.ElegantDarkSurface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.testTag("bottom_navigation_bar")
+                ) {
+                    screens.forEach { screen ->
+                        val isSelected = currentRoute == screen.route
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = {
+                                if (currentRoute != screen.route) {
+                                    navController.navigate(screen.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
+                            },
+                            icon = {
+                                if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
+                                    BadgedBox(badge = { Badge { Text("$activeDownloadingCount") } }) {
+                                        Icon(
+                                            imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                            contentDescription = screen.title
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                        contentDescription = screen.title
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = screen.title,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = ElegantDeepPlum,
+                                selectedTextColor = ElegantLavender,
+                                indicatorColor = ElegantLavender,
+                                unselectedIconColor = ElegantTextMuted,
+                                unselectedTextColor = ElegantTextMuted
+                            ),
+                            modifier = Modifier.testTag("nav_item_${screen.route}")
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Missing Permission Reminder Banner
+            AnimatedVisibility(
+                visible = missingPermissions.isNotEmpty(),
+                enter = fadeIn(tween(300)),
+                exit = fadeOut(tween(300))
+            ) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("permission_missing_banner"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
+                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = WarningAmber.copy(alpha = 0.15f),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = "Permission Alert",
+                                    tint = WarningAmber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Permissions Required • অনুমতি প্রয়োজন",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = ElegantTextPrimary,
+                                    fontSize = 13.sp
+                                )
+                            )
+                            Text(
+                                text = "Allow notifications and storage access to download and save videos smoothly.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = ElegantTextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onRequestPermissions()
+                                PermissionManager.openAppSettings(context)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElegantLavender,
+                                contentColor = ElegantDeepPlum
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("grant_permission_button")
+                        ) {
+                            Text(
+                                text = "Grant",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f)) {
+                NavHost(
+                    navController = navController,
+                    startDestination = Screen.HOME.route,
+                    enterTransition = { fadeIn(animationSpec = tween(200)) },
+                    exitTransition = { fadeOut(animationSpec = tween(200)) }
+                ) {
+                    composable(Screen.HOME.route) {
+                        HomeScreen(
+                            viewModel = viewModel,
+                            onNavigateToQueue = {
+                                navController.navigate(Screen.DOWNLOADER.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onNavigateToHistory = {
+                                navController.navigate(Screen.DOWNLOADER.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onNavigateToBot = {
+                                navController.navigate(Screen.BOT.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(Screen.PLAYER.route) {
+                        com.example.ui.screens.MediaLibraryScreen(
+                            onPlayTrack = { track, playlist ->
+                                com.example.service.MediaPlaybackService.startServiceAndPlay(context, track, playlist)
+                                showPlayerModalForTrack = track
+                            }
+                        )
+                    }
+
+                    composable(Screen.DOWNLOADER.route) {
+                        com.example.ui.screens.DownloaderScreen(
+                            viewModel = viewModel,
+                            onNavigateToHome = {
+                                navController.navigate(Screen.HOME.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(Screen.BOT.route) {
+                        com.example.ui.screens.TelegramBotScreen(
+                            viewModel = viewModel,
+                            onNavigateBack = {
+                                navController.navigate(Screen.HOME.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(Screen.SETTINGS.route) {
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            onNavigateToAbout = {
+                                navController.navigate(Screen.ABOUT.route)
+                            },
+                            onNavigateToBot = {
+                                navController.navigate(Screen.BOT.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(Screen.ABOUT.route) {
+                        AboutScreen(
+                            onNavigateBack = {
+                                navController.popBackStack()
+                            },
+                            viewModel = viewModel
+                        )
+                    }
+                }
+            }
+
+            // In-App Update Engine Dialog
+            if (isUpdateDialogVisible && availableUpdateInfo != null) {
+                AppUpdateDialog(
+                    updateInfo = availableUpdateInfo!!,
+                    downloadState = updateDownloadState,
+                    onStartDownload = {
+                        viewModel.startUpdateDownload()
+                    },
+                    onInstall = {
+                        viewModel.installDownloadedApk()
+                    },
+                    onDismiss = {
+                        viewModel.dismissUpdateDialog()
+                    }
+                )
+            }
+
+            // Professional Audio Player Modal Sheet
+            showPlayerModalForTrack?.takeIf { it.mediaType == com.example.data.model.MediaType.AUDIO }?.let { activeAudioTrack ->
+                com.example.ui.components.FullscreenAudioPlayerSheet(
+                    track = activeAudioTrack,
+                    onDismiss = { showPlayerModalForTrack = null }
+                )
+            }
+        }
+    }
+}
+}

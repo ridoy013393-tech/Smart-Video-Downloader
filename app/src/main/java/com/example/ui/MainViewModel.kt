@@ -1,0 +1,1365 @@
+package com.example.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.SmartDownloaderApplication
+import com.example.data.downloader.DownloadManagerRepository
+import com.example.data.downloader.NotificationHelper
+import com.example.data.local.DownloadEntity
+import com.example.data.model.AppTheme
+import com.example.data.model.AppUpdateInfo
+import com.example.data.model.BatchItemStatus
+import com.example.data.model.BatchQualityPreset
+import com.example.data.model.BatchUrlItem
+import com.example.data.model.DownloadProgressInfo
+import com.example.data.model.MediaQualityOption
+import com.example.data.model.MediaType
+import com.example.data.model.UpdateCheckState
+import com.example.data.model.UpdateDownloadState
+import com.example.data.model.VideoMetadata
+import com.example.data.remote.AiAssistantRepository
+import com.example.data.remote.AiImageRepository
+import com.example.data.remote.AiResult
+import com.example.data.remote.AiVideoSummary
+import com.example.data.remote.UpdateRepository
+import com.example.data.remote.VideoAnalysisResult
+import com.example.data.remote.VideoInfoRepository
+import com.example.ui.components.AiChatMessage
+import com.example.util.ClipboardHelper
+import com.example.util.NetworkConnectionType
+import com.example.util.NetworkHelper
+import com.example.util.NetworkStateInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+sealed class AnalysisUiState {
+    object Idle : AnalysisUiState()
+    object Loading : AnalysisUiState()
+    data class Success(val metadata: VideoMetadata) : AnalysisUiState()
+    data class Error(val message: String, val detail: String? = null) : AnalysisUiState()
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as SmartDownloaderApplication
+    private val videoRepo = VideoInfoRepository()
+    val aiRepo = AiAssistantRepository(application)
+    val aiImageRepo = AiImageRepository
+    private val downloadManager = app.downloadRepository
+    val workDownloadManager = app.workDownloadManager
+
+    // AI Summary & Assistant State
+    private val _aiSummary = MutableStateFlow<AiVideoSummary?>(null)
+    val aiSummary: StateFlow<AiVideoSummary?> = _aiSummary.asStateFlow()
+
+    private val _isAiSummaryLoading = MutableStateFlow(false)
+    val isAiSummaryLoading: StateFlow<Boolean> = _isAiSummaryLoading.asStateFlow()
+
+    private val _aiSummaryError = MutableStateFlow<String?>(null)
+    val aiSummaryError: StateFlow<String?> = _aiSummaryError.asStateFlow()
+
+    private val _isAiTitleCleaning = MutableStateFlow(false)
+    val isAiTitleCleaning: StateFlow<Boolean> = _isAiTitleCleaning.asStateFlow()
+
+    private val _aiChatMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
+    val aiChatMessages: StateFlow<List<AiChatMessage>> = _aiChatMessages.asStateFlow()
+
+    private val _isAiChatLoading = MutableStateFlow(false)
+    val isAiChatLoading: StateFlow<Boolean> = _isAiChatLoading.asStateFlow()
+
+    // User input state
+    private val _inputUrl = MutableStateFlow("")
+    val inputUrl: StateFlow<String> = _inputUrl.asStateFlow()
+
+    // Analysis State
+    private val _analysisState = MutableStateFlow<AnalysisUiState>(AnalysisUiState.Idle)
+    val analysisState: StateFlow<AnalysisUiState> = _analysisState.asStateFlow()
+
+    // Detected Clipboard URL
+    private val _detectedClipboardUrl = MutableStateFlow<String?>(null)
+    val detectedClipboardUrl: StateFlow<String?> = _detectedClipboardUrl.asStateFlow()
+
+    // Network Connectivity State
+    val isOnline: StateFlow<Boolean> = NetworkHelper.observeNetworkState(application)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val networkState: StateFlow<NetworkStateInfo> = downloadManager.networkState
+
+    // User Settings
+    val theme: StateFlow<AppTheme> = app.userSettings.theme
+    val wifiOnly: StateFlow<Boolean> = app.userSettings.wifiOnly
+    val autoDetectClipboard: StateFlow<Boolean> = app.userSettings.autoDetectClipboard
+    val notificationsEnabled: StateFlow<Boolean> = app.userSettings.notificationsEnabled
+    val hapticFeedbackEnabled: StateFlow<Boolean> = app.userSettings.hapticFeedbackEnabled
+    val autoStartDownload: StateFlow<Boolean> = app.userSettings.autoStartDownload
+    val autoRetryOnNetwork: StateFlow<Boolean> = app.userSettings.autoRetryOnNetwork
+    val language: StateFlow<String> = app.userSettings.language
+    val maxConcurrentDownloads: StateFlow<Int> = app.userSettings.maxConcurrentDownloads
+    val downloadAcceleration: StateFlow<Boolean> = app.userSettings.downloadAcceleration
+    val bufferSizeKb: StateFlow<Int> = app.userSettings.bufferSizeKb
+    val autoScanMedia: StateFlow<Boolean> = app.userSettings.autoScanMedia
+    val defaultVideoQuality: StateFlow<String> = app.userSettings.defaultVideoQuality
+    val defaultAudioQuality: StateFlow<String> = app.userSettings.defaultAudioQuality
+    val defaultDownloadFormat: StateFlow<String> = app.userSettings.defaultDownloadFormat
+    val backgroundPlayback: StateFlow<Boolean> = app.userSettings.backgroundPlayback
+    val screenOffPlayback: StateFlow<Boolean> = app.userSettings.screenOffPlayback
+    val lockScreenControls: StateFlow<Boolean> = app.userSettings.lockScreenControls
+    val lockscreenControls: StateFlow<Boolean> = app.userSettings.lockScreenControls
+    val notificationControls: StateFlow<Boolean> = app.userSettings.notificationControls
+    val gestureControls: StateFlow<Boolean> = app.userSettings.gestureControls
+    val gestureControlsEnabled: StateFlow<Boolean> = app.userSettings.gestureControls
+    val pipEnabled: StateFlow<Boolean> = app.userSettings.pipEnabled
+    val defaultPlaybackSpeed: StateFlow<Float> = app.userSettings.defaultPlaybackSpeed
+    val resumePlaybackOnLaunch: StateFlow<Boolean> = app.userSettings.resumePlaybackOnLaunch
+    val allowMobileData: StateFlow<Boolean> = app.userSettings.allowMobileData
+    val volumeGestureEnabled: StateFlow<Boolean> = app.userSettings.volumeGestureEnabled
+    val autoSubtitles: StateFlow<Boolean> = app.userSettings.autoSubtitles
+    val defaultAudioTrack: StateFlow<String> = app.userSettings.defaultAudioTrack
+    val repeatModePref: StateFlow<String> = app.userSettings.repeatModePref
+    val shuffleModePref: StateFlow<Boolean> = app.userSettings.shuffleModePref
+    val defaultSleepTimerMinutes: StateFlow<Int> = app.userSettings.defaultSleepTimerMinutes
+
+    // Telegram Bot Integration
+    val telegramBotManager = app.telegramBotManager
+    val telegramBotToken: StateFlow<String> = app.userSettings.telegramBotToken
+    val telegramChatId: StateFlow<String> = app.userSettings.telegramChatId
+    val telegramBotEnabled: StateFlow<Boolean> = app.userSettings.telegramBotEnabled
+    val telegramSendVideoBack: StateFlow<Boolean> = app.userSettings.telegramSendVideoBack
+    val telegramRunInBackground: StateFlow<Boolean> = app.userSettings.telegramRunInBackground
+    val telegramAutoDownload: StateFlow<Boolean> = app.userSettings.telegramAutoDownload
+    val telegramDefaultQuality: StateFlow<String> = app.userSettings.telegramDefaultQuality
+    val telegramAudioOnlyMode: StateFlow<Boolean> = app.userSettings.telegramAudioOnlyMode
+    val showTelegramInNav: StateFlow<Boolean> = app.userSettings.showTelegramInNav
+    val isTelegramPolling: StateFlow<Boolean> = telegramBotManager.isPolling
+    val telegramBotInfo: StateFlow<com.example.telegram.TelegramBotInfo?> = telegramBotManager.botInfo
+    val telegramActivityLogs: StateFlow<List<com.example.telegram.TelegramActivityLog>> = telegramBotManager.activityLogs
+
+    // Room Database Flows
+    val queueDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getQueueDownloads()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val completedDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getCompletedDownloads()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val favoriteDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getFavoriteDownloads()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Batch Download State
+    private val _batchItems = MutableStateFlow<List<BatchUrlItem>>(emptyList())
+    val batchItems: StateFlow<List<BatchUrlItem>> = _batchItems.asStateFlow()
+
+    private val _isBatchAnalyzing = MutableStateFlow(false)
+    val isBatchAnalyzing: StateFlow<Boolean> = _isBatchAnalyzing.asStateFlow()
+
+    private val _batchQualityPreset = MutableStateFlow(BatchQualityPreset.BEST_VIDEO)
+    val batchQualityPreset: StateFlow<BatchQualityPreset> = _batchQualityPreset.asStateFlow()
+
+    private val _isBatchDialogOpen = MutableStateFlow(false)
+    val isBatchDialogOpen: StateFlow<Boolean> = _isBatchDialogOpen.asStateFlow()
+
+    private val _detectedClipboardUrls = MutableStateFlow<List<String>>(emptyList())
+    val detectedClipboardUrls: StateFlow<List<String>> = _detectedClipboardUrls.asStateFlow()
+
+    private val _detectedClipboardStats = MutableStateFlow<ClipboardHelper.BatchExtractionResult?>(null)
+    val detectedClipboardStats: StateFlow<ClipboardHelper.BatchExtractionResult?> = _detectedClipboardStats.asStateFlow()
+
+    private val _batchDuplicatesCount = MutableStateFlow(0)
+    val batchDuplicatesCount: StateFlow<Int> = _batchDuplicatesCount.asStateFlow()
+
+    // Queue Batch Processing State
+    private val _isQueueBatchProcessing = MutableStateFlow(false)
+    val isQueueBatchProcessing: StateFlow<Boolean> = _isQueueBatchProcessing.asStateFlow()
+
+    private val _queueBatchStatusMessage = MutableStateFlow<String?>(null)
+    val queueBatchStatusMessage: StateFlow<String?> = _queueBatchStatusMessage.asStateFlow()
+
+    private val notificationHelper = NotificationHelper(app)
+    private val updateRepo = UpdateRepository(app)
+
+    val liveProgress: StateFlow<Map<Long, DownloadProgressInfo>> = downloadManager.liveProgress
+
+    // In-App Update Engine State
+    private val _updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckState> = _updateCheckState.asStateFlow()
+
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
+
+    private val _isUpdateDialogVisible = MutableStateFlow(false)
+    val isUpdateDialogVisible: StateFlow<Boolean> = _isUpdateDialogVisible.asStateFlow()
+
+    private val _availableUpdateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdateInfo: StateFlow<AppUpdateInfo?> = _availableUpdateInfo.asStateFlow()
+
+    private val _socialSectionInfo = MutableStateFlow<com.example.data.model.SocialSectionInfo?>(null)
+    val socialSectionInfo: StateFlow<com.example.data.model.SocialSectionInfo?> = _socialSectionInfo.asStateFlow()
+
+    init {
+        checkClipboard(postNotificationIfApplicable = false)
+        checkForUpdates(silent = true)
+        loadSocialSection()
+    }
+
+    fun loadSocialSection() {
+        viewModelScope.launch {
+            updateRepo.fetchSocialSection().onSuccess { info ->
+                _socialSectionInfo.value = info
+            }
+        }
+    }
+
+    fun onInputUrlChange(newUrl: String) {
+        _inputUrl.value = newUrl
+        if (_analysisState.value is AnalysisUiState.Error) {
+            _analysisState.value = AnalysisUiState.Idle
+        }
+    }
+
+    fun clearInput() {
+        _inputUrl.value = ""
+        _analysisState.value = AnalysisUiState.Idle
+    }
+
+    /**
+     * Checks clipboard for any valid universal video URLs
+     * Supports both single and multi-link detection
+     * If postNotificationIfApplicable is true and user has notifications enabled, triggers system alert
+     */
+    fun checkClipboard(postNotificationIfApplicable: Boolean = false) {
+        if (!app.userSettings.autoDetectClipboard.value) return
+        val rawText = ClipboardHelper.getRawClipboardText(app) ?: ""
+        if (rawText.isBlank()) {
+            _detectedClipboardUrls.value = emptyList()
+            _detectedClipboardStats.value = null
+            return
+        }
+
+        val stats = ClipboardHelper.extractAllUniversalUrlsWithStats(rawText)
+        if (stats.uniqueUrls.isNotEmpty()) {
+            _detectedClipboardUrls.value = stats.uniqueUrls
+            _detectedClipboardStats.value = stats
+
+            val primary = stats.uniqueUrls.first()
+            if (primary != _inputUrl.value) {
+                _detectedClipboardUrl.value = primary
+                if (postNotificationIfApplicable &&
+                    app.userSettings.notificationsEnabled.value &&
+                    ClipboardHelper.shouldNotifyUrl(primary)
+                ) {
+                    notificationHelper.showDetectedLinkNotification(primary)
+                    ClipboardHelper.markUrlNotified(primary)
+                }
+            }
+        } else {
+            _detectedClipboardUrls.value = emptyList()
+            _detectedClipboardStats.value = null
+        }
+    }
+
+    /**
+     * Smart Import from Clipboard action:
+     * Reads clipboard text, extracts all valid URLs, removes duplicates automatically,
+     * updates duplicate stats, opens Batch Dialog and begins parallel background analysis.
+     */
+    fun importFromClipboard(
+        autoAnalyze: Boolean = true,
+        autoOpenDialog: Boolean = true,
+        onImported: ((uniqueCount: Int, duplicatesCount: Int) -> Unit)? = null
+    ) {
+        val rawText = ClipboardHelper.getRawClipboardText(app) ?: ""
+        if (rawText.isBlank()) {
+            onImported?.invoke(0, 0)
+            return
+        }
+
+        val stats = ClipboardHelper.extractAllUniversalUrlsWithStats(rawText)
+        if (stats.uniqueUrls.isEmpty()) {
+            onImported?.invoke(0, 0)
+            return
+        }
+
+        val currentUrls = _batchItems.value.map { it.originalUrl.trim().lowercase() }.toSet()
+        val uniqueNewUrls = stats.uniqueUrls.filter { it.trim().lowercase() !in currentUrls }
+        val totalDuplicates = stats.duplicatesCount + (stats.uniqueUrls.size - uniqueNewUrls.size)
+
+        _batchDuplicatesCount.value = totalDuplicates
+
+        val newItems = uniqueNewUrls.map { url ->
+            BatchUrlItem(originalUrl = url.trim())
+        }
+
+        if (newItems.isNotEmpty()) {
+            _batchItems.value = _batchItems.value + newItems
+        }
+
+        _detectedClipboardUrl.value = null
+        _detectedClipboardUrls.value = emptyList()
+        _detectedClipboardStats.value = null
+        notificationHelper.dismissDetectedLinkNotification()
+
+        if (autoOpenDialog) {
+            openBatchDialog()
+        }
+
+        if (autoAnalyze && newItems.isNotEmpty()) {
+            analyzeBatchUrls()
+        }
+
+        onImported?.invoke(uniqueNewUrls.size, totalDuplicates)
+    }
+
+    fun dismissClipboardBanner() {
+        _detectedClipboardUrls.value.forEach {
+            ClipboardHelper.markUrlDismissed(it)
+        }
+        _detectedClipboardUrl.value?.let {
+            ClipboardHelper.markUrlDismissed(it)
+        }
+        _detectedClipboardUrl.value = null
+        _detectedClipboardUrls.value = emptyList()
+        _detectedClipboardStats.value = null
+        notificationHelper.dismissDetectedLinkNotification()
+    }
+
+    /**
+     * Automatically applies detected link, fills URL Input, and executes Analyze -> Available Video -> Download flow
+     */
+    fun applyDetectedUrl(url: String) {
+        val clean = ClipboardHelper.extractUniversalUrl(url) ?: url.trim()
+        _inputUrl.value = clean
+        _detectedClipboardUrl.value = null
+        _detectedClipboardUrls.value = emptyList()
+        _detectedClipboardStats.value = null
+        notificationHelper.dismissDetectedLinkNotification()
+        analyzeUrl(clean)
+    }
+
+    /**
+     * Quick action to open batch dialog with all detected clipboard URLs
+     */
+    fun applyDetectedClipboardBatch() {
+        val urls = _detectedClipboardUrls.value
+        if (urls.isNotEmpty()) {
+            addBatchUrlsFromText(urls.joinToString("\n"))
+            openBatchDialog()
+            analyzeBatchUrls()
+        }
+        _detectedClipboardUrl.value = null
+        _detectedClipboardUrls.value = emptyList()
+        _detectedClipboardStats.value = null
+        notificationHelper.dismissDetectedLinkNotification()
+    }
+
+    /**
+     * Handles URLs shared from external apps (YouTube, Facebook, Browser, TikTok, etc.) or Notification actions
+     */
+    fun handleIncomingSharedUrl(rawText: String, autoAnalyze: Boolean = true) {
+        val stats = ClipboardHelper.extractAllUniversalUrlsWithStats(rawText)
+        if (stats.uniqueUrls.size > 1) {
+            addBatchUrlsFromText(rawText)
+            openBatchDialog()
+            if (autoAnalyze) {
+                analyzeBatchUrls()
+            }
+            return
+        }
+
+        val clean = ClipboardHelper.extractUniversalUrl(rawText) ?: rawText.trim()
+        if (clean.isNotBlank()) {
+            _inputUrl.value = clean
+            _detectedClipboardUrl.value = null
+            notificationHelper.dismissDetectedLinkNotification()
+            if (autoAnalyze) {
+                analyzeUrl(clean)
+            }
+        }
+    }
+
+    /**
+     * Handles multiple URLs or text snippets shared via ACTION_SEND_MULTIPLE
+     */
+    fun handleIncomingSharedUrls(rawTexts: List<String>, autoAnalyze: Boolean = true) {
+        val combinedText = rawTexts.joinToString("\n")
+        addBatchUrlsFromText(combinedText)
+        openBatchDialog()
+        if (autoAnalyze) {
+            analyzeBatchUrls()
+        }
+    }
+
+    fun analyzeCurrentInput() {
+        analyzeUrl(_inputUrl.value)
+    }
+
+    fun analyzeUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) {
+            _analysisState.value = AnalysisUiState.Error("অনুগ্রহ করে একটি সঠিক ভিডিও লিংক দিন।")
+            return
+        }
+
+        val multipleUrls = ClipboardHelper.extractAllUniversalUrls(trimmed)
+        if (multipleUrls.size > 1) {
+            // Multiple URLs detected in input box: automatically route into batch analysis
+            addBatchUrlsFromText(trimmed)
+            openBatchDialog()
+            analyzeBatchUrls()
+            return
+        }
+
+        if (!NetworkHelper.isNetworkAvailable(app)) {
+            _analysisState.value = AnalysisUiState.Error(
+                "ইন্টারনেট সংযোগ পরীক্ষা করুন।",
+                "No active internet connection"
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _analysisState.value = AnalysisUiState.Loading
+            val result = videoRepo.analyzeVideoUrl(trimmed)
+            when (result) {
+                is VideoAnalysisResult.Success -> {
+                    // Show video options so user can choose HD, Normal, or Audio
+                    _analysisState.value = AnalysisUiState.Success(result.metadata)
+                }
+                is VideoAnalysisResult.Error -> {
+                    _analysisState.value = AnalysisUiState.Error(result.userFriendlyMessage, result.technicalDetail)
+                }
+            }
+        }
+    }
+
+    fun startHdDownload(metadata: VideoMetadata) {
+        val formats = metadata.availableFormats
+        val hdFormat = formats.filter { it.mediaType == MediaType.VIDEO }
+            .maxByOrNull { opt ->
+                when {
+                    opt.quality.contains("2160") || opt.quality.contains("4K", true) -> 2160
+                    opt.quality.contains("1440") || opt.quality.contains("2K", true) -> 1440
+                    opt.quality.contains("1080") || opt.quality.contains("FHD", true) -> 1080
+                    opt.quality.contains("720") || opt.quality.contains("HD", true) -> 720
+                    opt.quality.contains("480") -> 480
+                    else -> 360
+                }
+            } ?: formats.firstOrNull { it.mediaType == MediaType.VIDEO } ?: formats.firstOrNull()
+
+        if (hdFormat != null) {
+            startDownload(metadata, hdFormat)
+        }
+    }
+
+    fun startNormalDownload(metadata: VideoMetadata) {
+        val formats = metadata.availableFormats
+        val sdFormat = formats.filter { it.mediaType == MediaType.VIDEO }
+            .firstOrNull { it.quality.contains("480") || it.quality.contains("360") || it.quality.contains("SD", true) }
+            ?: formats.filter { it.mediaType == MediaType.VIDEO }.minByOrNull { opt ->
+                when {
+                    opt.quality.contains("360") -> 360
+                    opt.quality.contains("480") -> 480
+                    opt.quality.contains("720") -> 720
+                    opt.quality.contains("1080") -> 1080
+                    else -> 500
+                }
+            } ?: formats.firstOrNull { it.mediaType == MediaType.VIDEO } ?: formats.firstOrNull()
+
+        if (sdFormat != null) {
+            startDownload(metadata, sdFormat)
+        }
+    }
+
+    fun startAudioDownload(metadata: VideoMetadata) {
+        val formats = metadata.availableFormats
+        val audioFormat = formats.firstOrNull { it.mediaType == MediaType.AUDIO }
+            ?: formats.firstOrNull { it.format.equals("mp3", true) || it.format.equals("m4a", true) }
+            ?: formats.firstOrNull()
+
+        if (audioFormat != null) {
+            startDownload(metadata, audioFormat)
+        }
+    }
+
+    /**
+     * Directly analyzes URL and immediately kicks off download for selected format without extra clicks
+     */
+    fun analyzeAndStartDownload(
+        preferredType: MediaType,
+        onStarted: () -> Unit = {}
+    ) {
+        analyzeCurrentInput()
+    }
+
+    fun startDownload(video: VideoMetadata, option: MediaQualityOption) {
+        viewModelScope.launch {
+            downloadManager.enqueueDownload(video, option)
+        }
+    }
+
+    fun pauseDownload(id: Long) {
+        downloadManager.pauseDownload(id)
+    }
+
+    fun resumeDownload(id: Long) {
+        downloadManager.resumeDownload(id)
+    }
+
+    fun pauseAllDownloads() {
+        downloadManager.pauseAll()
+    }
+
+    fun resumeAllDownloads() {
+        downloadManager.resumeAll()
+    }
+
+    fun cancelAllDownloads() {
+        downloadManager.cancelAll()
+    }
+
+    fun retryAllFailedDownloads() {
+        downloadManager.retryAllFailed()
+    }
+
+    fun cancelDownload(id: Long) {
+        downloadManager.cancelDownload(id)
+    }
+
+    fun retryDownload(id: Long) {
+        downloadManager.retryDownload(id)
+    }
+
+    fun scheduleDownload(id: Long, scheduledTimeMillis: Long?, resumeOnWifi: Boolean) {
+        downloadManager.scheduleDownload(id, scheduledTimeMillis, resumeOnWifi)
+    }
+
+    fun cancelSchedule(id: Long) {
+        downloadManager.cancelSchedule(id)
+    }
+
+    fun scheduleAllQueueDownloads(scheduledTimeMillis: Long?, resumeOnWifi: Boolean) {
+        val items = queueDownloads.value
+        for (item in items) {
+            downloadManager.scheduleDownload(item.id, scheduledTimeMillis, resumeOnWifi)
+        }
+    }
+
+    fun cancelAllQueueSchedule() {
+        val items = queueDownloads.value
+        for (item in items) {
+            downloadManager.cancelSchedule(item.id)
+        }
+    }
+
+    fun deleteRecord(entity: DownloadEntity, alsoDeleteFile: Boolean) {
+        viewModelScope.launch {
+            downloadManager.deleteDownloadRecord(entity, alsoDeleteFile)
+        }
+    }
+
+    fun deleteDownload(entity: DownloadEntity, alsoDeleteFile: Boolean) = deleteRecord(entity, alsoDeleteFile)
+
+    fun renameFile(entity: DownloadEntity, newTitle: String) {
+        viewModelScope.launch {
+            downloadManager.renameDownloadFile(entity, newTitle)
+        }
+    }
+
+    fun renameDownload(id: Long, newTitle: String) {
+        viewModelScope.launch {
+            val entity = completedDownloads.value.find { it.id == id }
+                ?: queueDownloads.value.find { it.id == id }
+            if (entity != null) {
+                downloadManager.renameDownloadFile(entity, newTitle)
+            }
+        }
+    }
+
+    fun redownload(entity: DownloadEntity) {
+        _inputUrl.value = entity.originalVideoUrl
+        analyzeUrl(entity.originalVideoUrl)
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            downloadManager.clearHistory()
+        }
+    }
+
+    fun clearCompletedHistory() = clearHistory()
+
+    fun toggleFavorite(downloadId: Long) {
+        viewModelScope.launch {
+            downloadManager.toggleFavorite(downloadId)
+        }
+    }
+
+    fun toggleFavorite(entity: DownloadEntity) = toggleFavorite(entity.id)
+
+    fun setFavorite(downloadId: Long, isFavorite: Boolean) {
+        viewModelScope.launch {
+            downloadManager.setFavorite(downloadId, isFavorite)
+        }
+    }
+
+    fun playMediaFile(context: android.content.Context, entity: DownloadEntity) {
+        com.example.util.FileUtils.openFile(context, entity.filePath, entity.mediaType)
+    }
+
+    fun shareMediaFile(context: android.content.Context, entity: DownloadEntity) {
+        com.example.util.FileUtils.shareFile(context, entity.filePath, entity.title, entity.mediaType)
+    }
+
+    // ==========================================
+    // Batch Download Methods
+    // ==========================================
+
+    fun openBatchDialog() {
+        _isBatchDialogOpen.value = true
+    }
+
+    fun closeBatchDialog() {
+        _isBatchDialogOpen.value = false
+    }
+
+    fun setBatchQualityPreset(preset: BatchQualityPreset) {
+        _batchQualityPreset.value = preset
+        // Re-apply preset to all already resolved items
+        _batchItems.value = _batchItems.value.map { item ->
+            if (item.metadata != null && item.metadata.availableFormats.isNotEmpty()) {
+                val newOption = pickOptionForPreset(item.metadata.availableFormats, preset)
+                item.copy(selectedOption = newOption)
+            } else item
+        }
+    }
+
+    private var queueBatchJob: kotlinx.coroutines.Job? = null
+
+    fun cancelQueueBatchProcessing() {
+        queueBatchJob?.cancel()
+        _isQueueBatchProcessing.value = false
+        _queueBatchStatusMessage.value = "Batch processing cancelled."
+        viewModelScope.launch {
+            delay(2500)
+            _queueBatchStatusMessage.value = null
+        }
+    }
+
+    /**
+     * Directly processes multiple video URLs at once for the Queue Manager:
+     * Parses all URLs (multi-line, comma, or space separated), avoids duplicates,
+     * resolves video metadata with parallel workers, applies quality preset,
+     * and enqueues them immediately into the active download queue!
+     */
+    fun enqueueBatchUrlsDirectly(
+        rawText: String,
+        preset: BatchQualityPreset = _batchQualityPreset.value,
+        onComplete: ((total: Int, enqueued: Int, duplicates: Int) -> Unit)? = null
+    ) {
+        val stats = ClipboardHelper.extractAllUniversalUrlsWithStats(rawText)
+        val extractedUrls = stats.uniqueUrls
+        if (extractedUrls.isEmpty()) {
+            onComplete?.invoke(0, 0, stats.duplicatesCount)
+            return
+        }
+
+        if (!NetworkHelper.isNetworkAvailable(app)) {
+            _queueBatchStatusMessage.value = "ইন্টারনেট সংযোগ নেই। নেটওয়ার্ক চেক করুন।"
+            viewModelScope.launch {
+                delay(3000)
+                _queueBatchStatusMessage.value = null
+            }
+            onComplete?.invoke(extractedUrls.size, 0, stats.duplicatesCount)
+            return
+        }
+
+        queueBatchJob?.cancel()
+        queueBatchJob = viewModelScope.launch {
+            _isQueueBatchProcessing.value = true
+            _queueBatchStatusMessage.value = "Initializing batch queue for ${extractedUrls.size} links..."
+
+            val existingQueueUrls = queueDownloads.value.map { it.originalVideoUrl.trim().lowercase() }.toSet()
+            val newUrlsToProcess = extractedUrls.filter { it.trim().lowercase() !in existingQueueUrls }
+            val queueDuplicates = extractedUrls.size - newUrlsToProcess.size
+
+            if (newUrlsToProcess.isEmpty()) {
+                _isQueueBatchProcessing.value = false
+                _queueBatchStatusMessage.value = "All $queueDuplicates links are already in the download queue."
+                delay(3000)
+                _queueBatchStatusMessage.value = null
+                onComplete?.invoke(extractedUrls.size, 0, stats.duplicatesCount + queueDuplicates)
+                return@launch
+            }
+
+            var enqueuedCount = 0
+            var processedCount = 0
+            val total = newUrlsToProcess.size
+            val semaphore = Semaphore(3)
+
+            coroutineScope {
+                val jobs = newUrlsToProcess.map { url ->
+                    async {
+                        semaphore.withPermit {
+                            val result = videoRepo.analyzeVideoUrl(url)
+                            when (result) {
+                                is VideoAnalysisResult.Success -> {
+                                    val option = pickOptionForPreset(result.metadata.availableFormats, preset)
+                                    if (option != null) {
+                                        downloadManager.enqueueDownload(result.metadata, option)
+                                        synchronized(this@MainViewModel) {
+                                            enqueuedCount++
+                                        }
+                                    }
+                                }
+                                is VideoAnalysisResult.Error -> {
+                                    // Continues with remaining batch items
+                                }
+                            }
+                            synchronized(this@MainViewModel) {
+                                processedCount++
+                                _queueBatchStatusMessage.value = "Processed $processedCount/$total links ($enqueuedCount enqueued)..."
+                            }
+                        }
+                    }
+                }
+                jobs.awaitAll()
+            }
+
+            _isQueueBatchProcessing.value = false
+            _queueBatchStatusMessage.value = "✨ $enqueuedCount of $total videos added to queue!"
+            if (app.userSettings.hapticFeedbackEnabled.value) {
+                com.example.util.HapticFeedbackHelper.performDownloadCompleteHaptic(app)
+            }
+            onComplete?.invoke(extractedUrls.size, enqueuedCount, stats.duplicatesCount + queueDuplicates)
+            delay(4000)
+            _queueBatchStatusMessage.value = null
+        }
+    }
+
+    fun addBatchUrlsFromText(rawText: String) {
+        val extracted = ClipboardHelper.extractAllUniversalUrls(rawText)
+        if (extracted.isEmpty()) return
+        val currentUrls = _batchItems.value.map { it.originalUrl.trim().lowercase() }.toSet()
+        val duplicates = extracted.count { it.trim().lowercase() in currentUrls }
+        _batchDuplicatesCount.value = duplicates
+
+        val newItems = extracted
+            .filter { it.trim().lowercase() !in currentUrls }
+            .map { url -> BatchUrlItem(originalUrl = url.trim()) }
+        if (newItems.isNotEmpty()) {
+            _batchItems.value = _batchItems.value + newItems
+        }
+    }
+
+    fun importBatchUrlsFromUri(uri: Uri, autoAnalyze: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val inputStream = app.contentResolver.openInputStream(uri) ?: return@launch
+                val text = inputStream.bufferedReader().use { it.readText() }
+                addBatchUrlsFromText(text)
+                if (autoAnalyze) {
+                    analyzeBatchUrls()
+                }
+            } catch (e: Exception) {
+                // Ignore parsing errors
+            }
+        }
+    }
+
+    /**
+     * Pastes multiple video URLs and automatically parses them into the queue.
+     */
+    fun pasteAndAutoParseBatch(
+        rawText: String,
+        autoEnqueue: Boolean = false,
+        onComplete: ((Int) -> Unit)? = null
+    ) {
+        val extracted = ClipboardHelper.extractAllUniversalUrls(rawText)
+        if (extracted.isEmpty()) return
+        addBatchUrlsFromText(rawText)
+        openBatchDialog()
+
+        if (!NetworkHelper.isNetworkAvailable(app)) {
+            _batchItems.value = _batchItems.value.map { item ->
+                if (item.status == BatchItemStatus.IDLE) {
+                    item.copy(status = BatchItemStatus.ERROR, errorMessage = "ইন্টারনেট সংযোগ নেই।")
+                } else item
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _isBatchAnalyzing.value = true
+            val itemsToProcess = _batchItems.value.filter {
+                it.status == BatchItemStatus.IDLE || it.status == BatchItemStatus.ERROR
+            }
+            val targetIds = itemsToProcess.map { it.id }.toSet()
+            _batchItems.value = _batchItems.value.map { item ->
+                if (item.id in targetIds) item.copy(status = BatchItemStatus.ANALYZING, errorMessage = null) else item
+            }
+
+            val semaphore = Semaphore(3)
+            var enqueuedCount = 0
+            val jobs = itemsToProcess.map { item ->
+                async {
+                    semaphore.withPermit {
+                        val result = videoRepo.analyzeVideoUrl(item.originalUrl)
+                        when (result) {
+                            is VideoAnalysisResult.Success -> {
+                                val option = pickOptionForPreset(
+                                    result.metadata.availableFormats,
+                                    _batchQualityPreset.value
+                                )
+                                if (autoEnqueue && option != null) {
+                                    downloadManager.enqueueDownload(result.metadata, option)
+                                    enqueuedCount++
+                                    updateBatchItem(item.id) {
+                                        it.copy(
+                                            status = BatchItemStatus.ENQUEUED,
+                                            metadata = result.metadata,
+                                            selectedOption = option,
+                                            errorMessage = null
+                                        )
+                                    }
+                                } else {
+                                    updateBatchItem(item.id) {
+                                        it.copy(
+                                            status = BatchItemStatus.READY,
+                                            metadata = result.metadata,
+                                            selectedOption = option,
+                                            errorMessage = null
+                                        )
+                                    }
+                                }
+                            }
+                            is VideoAnalysisResult.Error -> {
+                                updateBatchItem(item.id) {
+                                    it.copy(
+                                        status = BatchItemStatus.ERROR,
+                                        errorMessage = result.userFriendlyMessage
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            jobs.awaitAll()
+            _isBatchAnalyzing.value = false
+            onComplete?.invoke(enqueuedCount)
+        }
+    }
+
+    fun removeBatchItem(id: String) {
+        _batchItems.value = _batchItems.value.filter { it.id != id }
+    }
+
+    fun clearBatchItems() {
+        _batchItems.value = emptyList()
+    }
+
+    fun toggleBatchItemSelection(id: String) {
+        _batchItems.value = _batchItems.value.map {
+            if (it.id == id) it.copy(isSelected = !it.isSelected) else it
+        }
+    }
+
+    fun setAllBatchItemsSelection(selectAll: Boolean) {
+        _batchItems.value = _batchItems.value.map { it.copy(isSelected = selectAll) }
+    }
+
+    fun setBatchItemOption(itemId: String, option: MediaQualityOption) {
+        _batchItems.value = _batchItems.value.map {
+            if (it.id == itemId) it.copy(selectedOption = option) else it
+        }
+    }
+
+    fun analyzeBatchUrls() {
+        val itemsToAnalyze = _batchItems.value.filter {
+            it.status == BatchItemStatus.IDLE || it.status == BatchItemStatus.ERROR
+        }
+        if (itemsToAnalyze.isEmpty()) return
+
+        if (!NetworkHelper.isNetworkAvailable(app)) {
+            _batchItems.value = _batchItems.value.map { item ->
+                if (item.status == BatchItemStatus.IDLE || item.status == BatchItemStatus.ERROR) {
+                    item.copy(status = BatchItemStatus.ERROR, errorMessage = "ইন্টারনেট সংযোগ নেই।")
+                } else item
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _isBatchAnalyzing.value = true
+            // Mark targeted items as ANALYZING
+            val targetIds = itemsToAnalyze.map { it.id }.toSet()
+            _batchItems.value = _batchItems.value.map { item ->
+                if (item.id in targetIds) {
+                    item.copy(status = BatchItemStatus.ANALYZING, errorMessage = null)
+                } else item
+            }
+
+            val semaphore = Semaphore(3) // Up to 3 parallel requests to prevent API throttling
+            val jobs = itemsToAnalyze.map { item ->
+                async {
+                    semaphore.withPermit {
+                        val result = videoRepo.analyzeVideoUrl(item.originalUrl)
+                        when (result) {
+                            is VideoAnalysisResult.Success -> {
+                                val option = pickOptionForPreset(
+                                    result.metadata.availableFormats,
+                                    _batchQualityPreset.value
+                                )
+                                updateBatchItem(item.id) {
+                                    it.copy(
+                                        status = BatchItemStatus.READY,
+                                        metadata = result.metadata,
+                                        selectedOption = option,
+                                        errorMessage = null
+                                    )
+                                }
+                            }
+                            is VideoAnalysisResult.Error -> {
+                                updateBatchItem(item.id) {
+                                    it.copy(
+                                        status = BatchItemStatus.ERROR,
+                                        errorMessage = result.userFriendlyMessage
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            jobs.awaitAll()
+            _isBatchAnalyzing.value = false
+        }
+    }
+
+    private fun updateBatchItem(id: String, transform: (BatchUrlItem) -> BatchUrlItem) {
+        _batchItems.value = _batchItems.value.map {
+            if (it.id == id) transform(it) else it
+        }
+    }
+
+    private fun pickOptionForPreset(
+        options: List<MediaQualityOption>,
+        preset: BatchQualityPreset
+    ): MediaQualityOption? {
+        if (options.isEmpty()) return null
+        return when (preset) {
+            BatchQualityPreset.BEST_VIDEO -> {
+                options.firstOrNull { it.mediaType == MediaType.VIDEO } ?: options.first()
+            }
+            BatchQualityPreset.STANDARD_VIDEO -> {
+                options.firstOrNull {
+                    it.mediaType == MediaType.VIDEO &&
+                            (it.quality.contains("720", ignoreCase = true) ||
+                             it.quality.contains("480", ignoreCase = true) ||
+                             it.quality.contains("360", ignoreCase = true) ||
+                             it.quality.contains("SD", ignoreCase = true))
+                } ?: options.firstOrNull { it.mediaType == MediaType.VIDEO } ?: options.first()
+            }
+            BatchQualityPreset.AUDIO_ONLY -> {
+                options.firstOrNull { it.mediaType == MediaType.AUDIO } ?: options.last()
+            }
+        }
+    }
+
+    fun queueBatchDownloads(onComplete: (count: Int) -> Unit = {}) {
+        val readyItems = _batchItems.value.filter {
+            it.isSelected && it.status == BatchItemStatus.READY && it.metadata != null && it.selectedOption != null
+        }
+        if (readyItems.isEmpty()) return
+
+        viewModelScope.launch {
+            for (item in readyItems) {
+                val meta = item.metadata ?: continue
+                val opt = item.selectedOption ?: continue
+                downloadManager.enqueueDownload(meta, opt)
+                updateBatchItem(item.id) { it.copy(status = BatchItemStatus.ENQUEUED) }
+            }
+            onComplete(readyItems.size)
+        }
+    }
+
+    /**
+     * One-Tap DOWNLOAD ALL:
+     * Queues all ready items and automatically resolves & queues any pending unanalyzed items.
+     */
+    fun downloadAllBatch(onComplete: (count: Int) -> Unit = {}) {
+        val selectedItems = _batchItems.value.filter { it.isSelected }
+        if (selectedItems.isEmpty()) {
+            onComplete(0)
+            return
+        }
+
+        viewModelScope.launch {
+            val readyItems = selectedItems.filter { it.status == BatchItemStatus.READY && it.metadata != null && it.selectedOption != null }
+            var enqueuedCount = 0
+
+            for (item in readyItems) {
+                val meta = item.metadata ?: continue
+                val opt = item.selectedOption ?: continue
+                downloadManager.enqueueDownload(meta, opt)
+                updateBatchItem(item.id) { it.copy(status = BatchItemStatus.ENQUEUED) }
+                enqueuedCount++
+            }
+
+            val pendingItems = selectedItems.filter { it.status == BatchItemStatus.IDLE || it.status == BatchItemStatus.ERROR }
+            if (pendingItems.isNotEmpty()) {
+                _isBatchAnalyzing.value = true
+                val semaphore = Semaphore(3)
+                val jobs = pendingItems.map { item ->
+                    async {
+                        semaphore.withPermit {
+                            val result = videoRepo.analyzeVideoUrl(item.originalUrl)
+                            when (result) {
+                                is VideoAnalysisResult.Success -> {
+                                    val option = pickOptionForPreset(
+                                        result.metadata.availableFormats,
+                                        _batchQualityPreset.value
+                                    )
+                                    if (option != null) {
+                                        downloadManager.enqueueDownload(result.metadata, option)
+                                        enqueuedCount++
+                                        updateBatchItem(item.id) {
+                                            it.copy(
+                                                status = BatchItemStatus.ENQUEUED,
+                                                metadata = result.metadata,
+                                                selectedOption = option,
+                                                errorMessage = null
+                                            )
+                                        }
+                                    }
+                                }
+                                is VideoAnalysisResult.Error -> {
+                                    updateBatchItem(item.id) {
+                                        it.copy(
+                                            status = BatchItemStatus.ERROR,
+                                            errorMessage = result.userFriendlyMessage
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                jobs.awaitAll()
+                _isBatchAnalyzing.value = false
+            }
+
+            onComplete(enqueuedCount)
+        }
+    }
+
+    // Setting modifiers
+    fun setTheme(newTheme: AppTheme) = app.userSettings.setTheme(newTheme)
+    fun setWifiOnly(enabled: Boolean) = app.userSettings.setWifiOnly(enabled)
+    fun setAutoDetectClipboard(enabled: Boolean) = app.userSettings.setAutoDetectClipboard(enabled)
+    fun setNotificationsEnabled(enabled: Boolean) = app.userSettings.setNotificationsEnabled(enabled)
+    fun setHapticFeedbackEnabled(enabled: Boolean) = app.userSettings.setHapticFeedbackEnabled(enabled)
+    fun setAutoRetryOnNetwork(enabled: Boolean) = app.userSettings.setAutoRetryOnNetwork(enabled)
+    fun setAutoStartDownload(enabled: Boolean) = app.userSettings.setAutoStartDownload(enabled)
+    fun setLanguage(lang: String) = app.userSettings.setLanguage(lang)
+    fun setMaxConcurrentDownloads(count: Int) = app.userSettings.setMaxConcurrentDownloads(count)
+    fun setDownloadAcceleration(enabled: Boolean) = app.userSettings.setDownloadAcceleration(enabled)
+    fun setBufferSizeKb(sizeKb: Int) = app.userSettings.setBufferSizeKb(sizeKb)
+    fun setAutoScanMedia(enabled: Boolean) = app.userSettings.setAutoScanMedia(enabled)
+    fun setDefaultVideoQuality(quality: String) = app.userSettings.setDefaultVideoQuality(quality)
+    fun setDefaultAudioQuality(quality: String) = app.userSettings.setDefaultAudioQuality(quality)
+    fun setDefaultDownloadFormat(format: String) = app.userSettings.setDefaultDownloadFormat(format)
+    fun setBackgroundPlayback(enabled: Boolean) = app.userSettings.setBackgroundPlayback(enabled)
+    fun setScreenOffPlayback(enabled: Boolean) = app.userSettings.setScreenOffPlayback(enabled)
+    fun setLockScreenControls(enabled: Boolean) = app.userSettings.setLockScreenControls(enabled)
+    fun setNotificationControls(enabled: Boolean) = app.userSettings.setNotificationControls(enabled)
+    fun setGestureControls(enabled: Boolean) = app.userSettings.setGestureControls(enabled)
+    fun setGestureControlsEnabled(enabled: Boolean) = app.userSettings.setGestureControls(enabled)
+    fun setPipEnabled(enabled: Boolean) = app.userSettings.setPipEnabled(enabled)
+    fun setDefaultPlaybackSpeed(speed: Float) = app.userSettings.setDefaultPlaybackSpeed(speed)
+    fun setResumePlaybackOnLaunch(enabled: Boolean) = app.userSettings.setResumePlaybackOnLaunch(enabled)
+    fun setAllowMobileData(enabled: Boolean) = app.userSettings.setAllowMobileData(enabled)
+    fun setVolumeGestureEnabled(enabled: Boolean) = app.userSettings.setVolumeGestureEnabled(enabled)
+    fun setAutoSubtitles(enabled: Boolean) = app.userSettings.setAutoSubtitles(enabled)
+    fun setDefaultAudioTrack(track: String) = app.userSettings.setDefaultAudioTrack(track)
+    fun setRepeatModePref(mode: String) = app.userSettings.setRepeatModePref(mode)
+    fun setShuffleModePref(enabled: Boolean) = app.userSettings.setShuffleModePref(enabled)
+    fun setDefaultSleepTimerMinutes(mins: Int) = app.userSettings.setDefaultSleepTimerMinutes(mins)
+    fun setLockscreenControls(enabled: Boolean) = app.userSettings.setLockScreenControls(enabled)
+
+    // ==========================================
+    // Firebase In-App Update Engine Methods
+    // ==========================================
+
+    fun checkForUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _updateCheckState.value = UpdateCheckState.Checking
+            }
+            updateRepo.fetchUpdateInfo().fold(
+                onSuccess = { updateInfo ->
+                    val isAvailable = updateRepo.isUpdateAvailable(updateInfo)
+                    if (isAvailable) {
+                        _availableUpdateInfo.value = updateInfo
+                        _updateCheckState.value = UpdateCheckState.UpdateAvailable(updateInfo)
+                        _isUpdateDialogVisible.value = true
+                    } else {
+                        val currentVer = com.example.util.AppConfig.getDisplayVersion(app)
+                        _updateCheckState.value = UpdateCheckState.LatestVersionInstalled(currentVer)
+                        if (silent) {
+                            _isUpdateDialogVisible.value = false
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    if (!silent) {
+                        _updateCheckState.value = UpdateCheckState.Error(
+                            error.localizedMessage ?: "Failed to check for updates"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun startUpdateDownload() {
+        val updateInfo = _availableUpdateInfo.value ?: return
+        if (updateInfo.apkDownloadUrl.isBlank()) return
+
+        viewModelScope.launch {
+            updateRepo.downloadApk(
+                downloadUrl = updateInfo.apkDownloadUrl,
+                targetVersionName = updateInfo.latestVersionName
+            ).collect { state ->
+                _updateDownloadState.value = state
+                if (state is UpdateDownloadState.Completed) {
+                    // Auto attempt install trigger
+                    updateRepo.installApk(state.apkFilePath)
+                }
+            }
+        }
+    }
+
+    fun installDownloadedApk() {
+        val state = _updateDownloadState.value
+        if (state is UpdateDownloadState.Completed) {
+            updateRepo.installApk(state.apkFilePath)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _isUpdateDialogVisible.value = false
+    }
+
+    fun openUpdateDialog() {
+        if (_availableUpdateInfo.value != null) {
+            _isUpdateDialogVisible.value = true
+        }
+    }
+
+    fun resetUpdateCheckStatus() {
+        _updateCheckState.value = UpdateCheckState.Idle
+    }
+
+    // ==========================================
+    // One-Click Thumbnail Downloader
+    // ==========================================
+    private val _thumbnailDownloadState = MutableStateFlow<ThumbnailDownloadState>(ThumbnailDownloadState.Idle)
+    val thumbnailDownloadState = _thumbnailDownloadState.asStateFlow()
+
+    fun downloadThumbnail(context: android.content.Context, url: String) {
+        if (url.isBlank()) {
+            _thumbnailDownloadState.value = ThumbnailDownloadState.Error("Please enter or paste a valid link")
+            return
+        }
+        _thumbnailDownloadState.value = ThumbnailDownloadState.Loading
+        viewModelScope.launch {
+            val result = com.example.media.ThumbnailDownloader.downloadThumbnail(context, url)
+            result.fold(
+                onSuccess = { (fileName, uri) ->
+                    _thumbnailDownloadState.value = ThumbnailDownloadState.Success(
+                        fileName = fileName,
+                        savedUri = uri
+                    )
+                },
+                onFailure = { error ->
+                    _thumbnailDownloadState.value = ThumbnailDownloadState.Error(
+                        error.localizedMessage ?: "Failed to extract thumbnail"
+                    )
+                }
+            )
+        }
+    }
+
+    fun resetThumbnailState() {
+        _thumbnailDownloadState.value = ThumbnailDownloadState.Idle
+    }
+
+    // Telegram Bot Control Methods
+    fun setTelegramBotToken(token: String) = app.userSettings.setTelegramBotToken(token)
+    fun setTelegramChatId(chatId: String) = app.userSettings.setTelegramChatId(chatId)
+
+    fun setTelegramBotEnabled(enabled: Boolean) {
+        app.userSettings.setTelegramBotEnabled(enabled)
+        if (enabled) {
+            telegramBotManager.startPolling()
+            if (app.userSettings.telegramRunInBackground.value) {
+                com.example.service.TelegramBotForegroundService.start(app)
+            }
+        } else {
+            telegramBotManager.stopPolling()
+            com.example.service.TelegramBotForegroundService.stop(app)
+        }
+    }
+
+    fun setTelegramSendVideoBack(enabled: Boolean) = app.userSettings.setTelegramSendVideoBack(enabled)
+
+    fun setTelegramRunInBackground(enabled: Boolean) {
+        app.userSettings.setTelegramRunInBackground(enabled)
+        if (enabled && app.userSettings.telegramBotEnabled.value) {
+            com.example.service.TelegramBotForegroundService.start(app)
+        } else {
+            com.example.service.TelegramBotForegroundService.stop(app)
+        }
+    }
+
+    fun setTelegramAutoDownload(enabled: Boolean) = app.userSettings.setTelegramAutoDownload(enabled)
+
+    fun setTelegramDefaultQuality(quality: String) = app.userSettings.setTelegramDefaultQuality(quality)
+
+    fun setTelegramAudioOnlyMode(enabled: Boolean) = app.userSettings.setTelegramAudioOnlyMode(enabled)
+
+    fun resetTelegramToDefaults() {
+        app.userSettings.resetTelegramToDefaults()
+        telegramBotManager.startPolling()
+    }
+
+    fun clearTelegramLogs() = telegramBotManager.clearLogs()
+
+    fun simulateTelegramLink(url: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val result = telegramBotManager.simulateLink(url)
+            onResult(result.first, result.second)
+        }
+    }
+
+    fun setShowTelegramInNav(show: Boolean) = app.userSettings.setShowTelegramInNav(show)
+
+    fun testTelegramBotConnection(onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val token = app.userSettings.telegramBotToken.value
+            val result = telegramBotManager.checkConnection(token)
+            result.fold(
+                onSuccess = { info ->
+                    onResult(true, "Connected to @${info.username} (${info.firstName})")
+                },
+                onFailure = { error ->
+                    onResult(false, error.localizedMessage ?: "Connection failed")
+                }
+            )
+        }
+    }
+
+    fun sendTelegramTestMessage(onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val chatId = app.userSettings.telegramChatId.value
+            val text = "🤖 <b>Test Successful!</b>\nSmart Video Downloader Bot is connected and active.\nSend any YouTube, TikTok, or video link here to download directly to your mobile!"
+            val result = telegramBotManager.sendTextMessage(chatId, text)
+            result.fold(
+                onSuccess = {
+                    onResult(true, "Test message sent to Telegram chat ($chatId)")
+                },
+                onFailure = { error ->
+                    onResult(false, error.localizedMessage ?: "Failed to send message")
+                }
+            )
+        }
+    }
+
+    fun cleanTitleWithAi(rawTitle: String, onCleaned: (String) -> Unit) {
+        viewModelScope.launch {
+            _isAiTitleCleaning.value = true
+            when (val res = aiRepo.cleanVideoTitle(rawTitle)) {
+                is AiResult.Success -> {
+                    _isAiTitleCleaning.value = false
+                    onCleaned(res.data)
+                }
+                is AiResult.Error -> {
+                    _isAiTitleCleaning.value = false
+                }
+            }
+        }
+    }
+
+    fun summarizeVideoWithAi(title: String, author: String? = null, platform: String? = null) {
+        viewModelScope.launch {
+            _isAiSummaryLoading.value = true
+            _aiSummaryError.value = null
+            when (val res = aiRepo.summarizeVideo(title, author, platform)) {
+                is AiResult.Success -> {
+                    _aiSummary.value = res.data
+                    _isAiSummaryLoading.value = false
+                }
+                is AiResult.Error -> {
+                    _aiSummaryError.value = res.message
+                    _isAiSummaryLoading.value = false
+                }
+            }
+        }
+    }
+
+    fun clearAiSummary() {
+        _aiSummary.value = null
+        _aiSummaryError.value = null
+        _isAiSummaryLoading.value = false
+    }
+
+    fun sendAiChatMessage(text: String) {
+        if (text.isBlank()) return
+        val userMsg = AiChatMessage(text = text.trim(), isUser = true)
+        _aiChatMessages.value = _aiChatMessages.value + userMsg
+        viewModelScope.launch {
+            _isAiChatLoading.value = true
+            when (val res = aiRepo.queryDeepSeek(text.trim())) {
+                is AiResult.Success -> {
+                    _isAiChatLoading.value = false
+                    val aiMsg = AiChatMessage(text = res.data, isUser = false)
+                    _aiChatMessages.value = _aiChatMessages.value + aiMsg
+                }
+                is AiResult.Error -> {
+                    _isAiChatLoading.value = false
+                    val errorMsg = AiChatMessage(text = "⚠️ ${res.message}", isUser = false)
+                    _aiChatMessages.value = _aiChatMessages.value + errorMsg
+                }
+            }
+        }
+    }
+
+    fun clearAiChat() {
+        _aiChatMessages.value = emptyList()
+        _isAiChatLoading.value = false
+    }
+
+    fun getAiCoverArtUrl(title: String): String {
+        return aiImageRepo.buildCoverArtUrl(title)
+    }
+}
+
+sealed class ThumbnailDownloadState {
+    object Idle : ThumbnailDownloadState()
+    object Loading : ThumbnailDownloadState()
+    data class Success(val fileName: String, val savedUri: android.net.Uri) : ThumbnailDownloadState()
+    data class Error(val message: String) : ThumbnailDownloadState()
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Smart Video Downloader",
+  "description": "A modern, fast, and professional video and audio downloader with quality selection, real-time download progress, queue management, history, and media player.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+

@@ -1,0 +1,657 @@
+package com.example.ui.screens
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppTheme
+import com.example.ui.MainViewModel
+import com.example.ui.theme.ElegantDarkBg
+import com.example.ui.theme.ElegantDarkBorder
+import com.example.ui.theme.ElegantDarkSurface
+import com.example.ui.theme.ElegantDeepPlum
+import com.example.ui.theme.ElegantError
+import com.example.ui.theme.ElegantLavender
+import com.example.ui.theme.ElegantTextMuted
+import com.example.ui.theme.ElegantTextPrimary
+import com.example.ui.theme.ElegantTextSecondary
+import com.example.util.FileUtils
+
+/**
+ * Clean, Clutter-Free Settings Screen.
+ * Contains only actionable, user-controllable preferences:
+ * 1. Download Settings (Wi-Fi only, clipboard auto-detect, auto-retry, video/audio quality, concurrency)
+ * 2. Appearance & Alerts (Theme, notifications, haptic feedback)
+ * 3. Storage & Cache (Directory info, cache cleanup, history clearance)
+ * 4. App Information & Updates
+ */
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    onNavigateToAbout: () -> Unit = {},
+    onNavigateToBot: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    // User-controllable settings from ViewModel
+    val theme by viewModel.theme.collectAsStateWithLifecycle()
+    val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
+    val autoDetectClipboard by viewModel.autoDetectClipboard.collectAsStateWithLifecycle()
+    val autoRetryOnNetwork by viewModel.autoRetryOnNetwork.collectAsStateWithLifecycle()
+    val defaultVideoQuality by viewModel.defaultVideoQuality.collectAsStateWithLifecycle()
+    val defaultAudioQuality by viewModel.defaultAudioQuality.collectAsStateWithLifecycle()
+    val maxConcurrentDownloads by viewModel.maxConcurrentDownloads.collectAsStateWithLifecycle()
+    val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
+    val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
+    val showTelegramInNav by viewModel.showTelegramInNav.collectAsStateWithLifecycle()
+
+    // Dialog States
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showVideoQualityDialog by remember { mutableStateOf(false) }
+    var showAudioQualityDialog by remember { mutableStateOf(false) }
+    var showConcurrentDialog by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+
+    val downloadDirectory = remember { FileUtils.getDownloadDirectory(context).absolutePath }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ElegantDarkBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .testTag("settings_screen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Page Title & Header
+        Column(modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 2.dp)) {
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp
+                ),
+                color = ElegantTextPrimary
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Manage your download preferences, app appearance, and storage.",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                color = ElegantTextSecondary
+            )
+        }
+
+        // ==========================================
+        // 1. DOWNLOAD SETTINGS
+        // ==========================================
+        SettingsSection(title = "DOWNLOAD SETTINGS") {
+            SettingsToggleItem(
+                icon = Icons.Filled.Wifi,
+                title = "Wi-Fi Only Mode",
+                subtitle = "Download only when connected to Wi-Fi to save cellular data",
+                checked = wifiOnly,
+                onCheckedChange = { viewModel.setWifiOnly(it) },
+                testTag = "setting_toggle_wifi_only"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsToggleItem(
+                icon = Icons.Filled.ContentPaste,
+                title = "Auto-Detect Clipboard Link",
+                subtitle = "Detect copied video URLs automatically and show quick-paste on Home",
+                checked = autoDetectClipboard,
+                onCheckedChange = { viewModel.setAutoDetectClipboard(it) },
+                testTag = "setting_toggle_clipboard"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsToggleItem(
+                icon = Icons.Filled.Refresh,
+                title = "Auto-Retry & Resume",
+                subtitle = "Automatically resume interrupted downloads when network recovers",
+                checked = autoRetryOnNetwork,
+                onCheckedChange = { viewModel.setAutoRetryOnNetwork(it) },
+                testTag = "setting_toggle_auto_retry"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.Movie,
+                title = "Preferred Video Quality",
+                subtitle = defaultVideoQuality,
+                onClick = { showVideoQualityDialog = true },
+                testTag = "setting_item_video_quality"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.Audiotrack,
+                title = "Preferred Audio Quality",
+                subtitle = defaultAudioQuality,
+                onClick = { showAudioQualityDialog = true },
+                testTag = "setting_item_audio_quality"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.Layers,
+                title = "Simultaneous Downloads",
+                subtitle = "$maxConcurrentDownloads download${if (maxConcurrentDownloads > 1) "s" else ""} at the same time",
+                onClick = { showConcurrentDialog = true },
+                testTag = "setting_item_concurrent"
+            )
+        }
+
+        // ==========================================
+        // 2. APPEARANCE & ALERTS
+        // ==========================================
+        SettingsSection(title = "APPEARANCE & ALERTS") {
+            SettingsItem(
+                icon = Icons.Filled.DarkMode,
+                title = "App Theme",
+                subtitle = when (theme) {
+                    AppTheme.DARK -> "Dark Theme (Default)"
+                    AppTheme.LIGHT -> "Light Theme"
+                    AppTheme.SYSTEM -> "System Default"
+                },
+                onClick = { showThemeDialog = true },
+                testTag = "setting_item_theme"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsToggleItem(
+                icon = Icons.Filled.Notifications,
+                title = "Download Notifications",
+                subtitle = "Show live download progress and completion notifications",
+                checked = notificationsEnabled,
+                onCheckedChange = { viewModel.setNotificationsEnabled(it) },
+                testTag = "setting_toggle_notifications"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsToggleItem(
+                icon = Icons.Filled.Vibration,
+                title = "Haptic Vibration",
+                subtitle = "Subtle vibration feedback on actions and completions",
+                checked = hapticFeedbackEnabled,
+                onCheckedChange = { viewModel.setHapticFeedbackEnabled(it) },
+                testTag = "setting_toggle_haptics"
+            )
+        }
+
+        // ==========================================
+        // 3. STORAGE & DATA MANAGEMENT
+        // ==========================================
+        SettingsSection(title = "STORAGE & DATA") {
+            SettingsItem(
+                icon = Icons.Filled.Folder,
+                title = "Download Storage Folder",
+                subtitle = "Movies/SmartDownloader & Music/SmartDownloader",
+                onClick = {
+                    Toast.makeText(context, "Storage path: $downloadDirectory", Toast.LENGTH_SHORT).show()
+                },
+                testTag = "setting_item_storage_path"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.CleaningServices,
+                title = "Clear Temporary Cache",
+                subtitle = "Remove temporary chunk files to free device storage",
+                onClick = {
+                    try {
+                        context.cacheDir.deleteRecursively()
+                        Toast.makeText(context, "App cache cleared successfully", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Could not clear cache: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                testTag = "setting_item_clear_cache"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.DeleteSweep,
+                title = "Clear Download History",
+                subtitle = "Clear download records from database",
+                onClick = { showClearHistoryDialog = true },
+                testTag = "setting_item_clear_history"
+            )
+        }
+
+        // ==========================================
+        // 4. ABOUT & UPDATES
+        // ==========================================
+        SettingsSection(title = "ABOUT & APP") {
+            SettingsItem(
+                icon = Icons.Filled.Info,
+                title = "About Smart Video Downloader",
+                subtitle = "Version 1.0.0 • Tap to view developer info & details",
+                onClick = onNavigateToAbout,
+                testTag = "setting_item_about"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.SystemUpdate,
+                title = "Check for Updates",
+                subtitle = "Verify latest version and engine updates",
+                onClick = {
+                    viewModel.checkForUpdates(silent = false)
+                },
+                testTag = "setting_item_check_update"
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    // ==========================================
+    // DIALOGS FOR CONTROLLABLE SETTINGS
+    // ==========================================
+
+    // 1. Theme Dialog
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("App Theme", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    ThemeOption(
+                        title = "Dark Theme (Default)",
+                        selected = theme == AppTheme.DARK,
+                        onSelect = {
+                            viewModel.setTheme(AppTheme.DARK)
+                            showThemeDialog = false
+                        }
+                    )
+                    ThemeOption(
+                        title = "Light Theme",
+                        selected = theme == AppTheme.LIGHT,
+                        onSelect = {
+                            viewModel.setTheme(AppTheme.LIGHT)
+                            showThemeDialog = false
+                        }
+                    )
+                    ThemeOption(
+                        title = "System Default",
+                        selected = theme == AppTheme.SYSTEM,
+                        onSelect = {
+                            viewModel.setTheme(AppTheme.SYSTEM)
+                            showThemeDialog = false
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 2. Video Quality Dialog
+    if (showVideoQualityDialog) {
+        val qualities = listOf("Best Available", "1080p FHD", "720p HD", "480p SD", "360p")
+        AlertDialog(
+            onDismissRequest = { showVideoQualityDialog = false },
+            title = { Text("Preferred Video Quality", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    qualities.forEach { q ->
+                        ThemeOption(
+                            title = q,
+                            selected = defaultVideoQuality == q,
+                            onSelect = {
+                                viewModel.setDefaultVideoQuality(q)
+                                showVideoQualityDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVideoQualityDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 3. Audio Quality Dialog
+    if (showAudioQualityDialog) {
+        val audioQualities = listOf("High (320 kbps)", "Standard (256 kbps)", "Medium (128 kbps)", "Low (64 kbps)")
+        AlertDialog(
+            onDismissRequest = { showAudioQualityDialog = false },
+            title = { Text("Preferred Audio Quality", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    audioQualities.forEach { q ->
+                        ThemeOption(
+                            title = q,
+                            selected = defaultAudioQuality == q,
+                            onSelect = {
+                                viewModel.setDefaultAudioQuality(q)
+                                showAudioQualityDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAudioQualityDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 4. Concurrent Downloads Dialog
+    if (showConcurrentDialog) {
+        val options = listOf(1, 2, 3, 4)
+        AlertDialog(
+            onDismissRequest = { showConcurrentDialog = false },
+            title = { Text("Simultaneous Downloads", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    options.forEach { count ->
+                        ThemeOption(
+                            title = "$count Download${if (count > 1) "s" else ""}",
+                            selected = maxConcurrentDownloads == count,
+                            onSelect = {
+                                viewModel.setMaxConcurrentDownloads(count)
+                                showConcurrentDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConcurrentDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 5. Clear History Dialog
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            title = { Text("Clear Download History", color = ElegantTextPrimary) },
+            text = {
+                Text(
+                    "Are you sure you want to clear all download history records? Downloaded files on your device storage will not be deleted.",
+                    color = ElegantTextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearHistory()
+                        showClearHistoryDialog = false
+                        Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElegantError)
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text("Cancel", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            ),
+            color = ElegantLavender,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(1.dp, ElegantDarkBorder)
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String = ""
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(ElegantDeepPlum),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = ElegantLavender,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ElegantTextPrimary
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = ElegantTextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String = ""
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(ElegantDeepPlum),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = ElegantLavender,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.padding(end = 8.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = ElegantTextPrimary
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = ElegantTextSecondary
+                )
+            }
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ElegantDeepPlum,
+                checkedTrackColor = ElegantLavender,
+                uncheckedThumbColor = ElegantTextMuted,
+                uncheckedTrackColor = ElegantDarkBg
+            )
+        )
+    }
+}
+
+@Composable
+private fun ThemeOption(
+    title: String,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelect() }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onSelect,
+            colors = RadioButtonDefaults.colors(selectedColor = ElegantLavender)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = title, style = MaterialTheme.typography.bodyMedium, color = ElegantTextPrimary)
+    }
+}
