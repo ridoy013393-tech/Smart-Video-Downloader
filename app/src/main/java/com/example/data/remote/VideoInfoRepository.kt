@@ -65,11 +65,11 @@ class VideoInfoRepository(
             .build()
 
         try {
-            val response = client.newCall(request).execute()
-            val code = response.code
-            val bodyString = response.body?.string() ?: ""
+            val (code, isSuccessful, bodyString) = client.newCall(request).execute().use { response ->
+                Triple(response.code, response.isSuccessful, response.body?.string().orEmpty())
+            }
 
-            if (!response.isSuccessful) {
+            if (!isSuccessful) {
                 // Before returning failure, check if the input URL itself is a direct or streaming media file
                 val fallbackDirect = probeDirectMedia(trimmedUrl)
                 if (fallbackDirect != null) {
@@ -179,14 +179,17 @@ class VideoInfoRepository(
             .build()
 
         return try {
-            val response = client.newCall(headRequest).execute()
-            val code = response.code
-            val contentType = response.header("Content-Type")?.lowercase(Locale.ROOT) ?: ""
-            val contentRange = response.header("Content-Range")
-            val contentLength = response.header("Content-Length")?.toLongOrNull() ?: 0L
-            val contentDisposition = response.header("Content-Disposition") ?: ""
-            val effectiveUrl = response.request.url.toString()
-            response.close()
+            val (code, contentType, contentRange, contentLength, contentDisposition, effectiveUrl) =
+                client.newCall(headRequest).execute().use { response ->
+                    ProbeMeta(
+                        code = response.code,
+                        contentType = response.header("Content-Type")?.lowercase(Locale.ROOT) ?: "",
+                        contentRange = response.header("Content-Range"),
+                        contentLength = response.header("Content-Length")?.toLongOrNull() ?: 0L,
+                        contentDisposition = response.header("Content-Disposition") ?: "",
+                        effectiveUrl = response.request.url.toString()
+                    )
+                }
 
             var totalBytes = contentLength
             if (code == 206 && contentRange != null) {
@@ -286,45 +289,61 @@ class VideoInfoRepository(
     }
 
     private fun resolveTikTokViaApi(url: String): VideoMetadata? {
-        // 1. Primary: tikwm.com API
-        try {
-            val encoded = URLEncoder.encode(url.trim(), StandardCharsets.UTF_8.name())
-            val request = Request.Builder()
-                .url("https://www.tikwm.com/api/?url=$encoded")
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                .header("Accept", "application/json, text/plain, */*")
-                .build()
+        val encoded = URLEncoder.encode(url.trim(), StandardCharsets.UTF_8.name())
+        var bestFallback: VideoMetadata? = null
 
-            val response = client.newCall(request).execute()
-            val bodyString = response.body?.string() ?: ""
-            response.close()
+        // 1. Primary: tikwm.com API with hd=1 to retrieve true 1080p hdplay stream
+        val attempts = listOf(
+            Pair(
+                "https://www.tikwm.com/api/?url=$encoded&hd=1",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            Pair(
+                "https://www.tikwm.com/api/?url=$encoded&hd=1",
+                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            ),
+            Pair(
+                "https://www.tikwm.com/api/?url=$encoded",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            )
+        )
 
-            if (bodyString.isNotBlank() && bodyString.contains("\"code\":0")) {
-                val metadata = AdaptiveVideoParser.parse(url, bodyString)
-                if (metadata.availableFormats.isNotEmpty()) return metadata
-            }
-        } catch (_: Exception) {}
+        for ((endpoint, ua) in attempts) {
+            try {
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .header("User-Agent", ua)
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Referer", "https://www.tikwm.com/")
+                    .build()
 
-        // 2. Backup: snaptik / alternate direct resolver
-        try {
-            val encoded = URLEncoder.encode(url.trim(), StandardCharsets.UTF_8.name())
-            val backupUrl = "https://www.tikwm.com/api/?url=$encoded&hd=1"
-            val request = Request.Builder()
-                .url(backupUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36")
-                .header("Referer", "https://snaptik.app/")
-                .build()
+                val bodyString = client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) response.body?.string().orEmpty() else ""
+                }
 
-            val response = client.newCall(request).execute()
-            val bodyString = response.body?.string() ?: ""
-            response.close()
+                if (bodyString.isNotBlank() && bodyString.contains("\"code\":0")) {
+                    val metadata = AdaptiveVideoParser.parse(url, bodyString)
+                    if (metadata.availableFormats.isNotEmpty()) {
+                        val hasTrueHd = metadata.availableFormats.any {
+                            it.quality.contains("1080", ignoreCase = true) ||
+                                it.quality.contains("HD 1080", ignoreCase = true)
+                        }
+                        if (hasTrueHd) return metadata
+                        if (bestFallback == null) bestFallback = metadata
+                    }
+                }
+            } catch (_: Exception) {}
+        }
 
-            if (bodyString.isNotBlank() && bodyString.contains("\"code\":0")) {
-                val metadata = AdaptiveVideoParser.parse(url, bodyString)
-                if (metadata.availableFormats.isNotEmpty()) return metadata
-            }
-        } catch (_: Exception) {}
-
-        return null
+        return bestFallback
     }
+
+    private data class ProbeMeta(
+        val code: Int,
+        val contentType: String,
+        val contentRange: String?,
+        val contentLength: Long,
+        val contentDisposition: String,
+        val effectiveUrl: String
+    )
 }

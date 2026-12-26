@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Vibration
@@ -113,7 +112,6 @@ fun SettingsScreen(
     val bufferSizeKb by viewModel.bufferSizeKb.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
-    val showTelegramInNav by viewModel.showTelegramInNav.collectAsStateWithLifecycle()
 
     // Dialog States
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -125,8 +123,6 @@ fun SettingsScreen(
 
     val downloadDirectory = remember { FileUtils.getDownloadDirectory(context).absolutePath }
     val appVersion = remember { AppConfig.getDisplayVersion(context) }
-
-    val isTelegramPolling by viewModel.isTelegramPolling.collectAsStateWithLifecycle()
 
     Column(
         modifier = modifier
@@ -222,23 +218,6 @@ fun SettingsScreen(
                 subtitle = "$bufferSizeKb KB (Larger buffer boosts high-speed writes)",
                 onClick = { showBufferSizeDialog = true },
                 testTag = "setting_item_buffer_size"
-            )
-        }
-
-        // ==========================================
-        // 1B. INTEGRATIONS & BOT
-        // ==========================================
-        SettingsSection(title = "AUTOMATION & BOT") {
-            SettingsItem(
-                icon = Icons.Filled.SmartToy,
-                title = "Telegram Auto-Bot",
-                subtitle = if (isTelegramPolling) {
-                    "Live listening active • Auto-downloads sent links"
-                } else {
-                    "Configure background link downloading via Telegram"
-                },
-                onClick = onNavigateToBot,
-                testTag = "setting_item_telegram_bot"
             )
         }
 

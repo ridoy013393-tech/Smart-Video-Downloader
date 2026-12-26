@@ -122,6 +122,8 @@ class DownloadManagerRepository(
             val result = videoRepo.analyzeVideoUrl(entity.originalVideoUrl)
             if (result is VideoAnalysisResult.Success) {
                 val matched = result.metadata.availableFormats.find {
+                    it.downloadUrl != entity.downloadUrl && it.mediaType == entity.mediaType && it.quality.equals(entity.quality, ignoreCase = true)
+                } ?: result.metadata.availableFormats.find {
                     it.downloadUrl != entity.downloadUrl && it.mediaType == entity.mediaType && (it.hasAudio || it.audioUrl.isNullOrBlank())
                 } ?: result.metadata.availableFormats.find {
                     it.downloadUrl != entity.downloadUrl && it.mediaType == entity.mediaType
@@ -1444,6 +1446,13 @@ class DownloadManagerRepository(
      */
     fun getCompletedDownloads(): Flow<List<DownloadEntity>> {
         return downloadDao.getCompletedDownloads()
+    }
+
+    /**
+     * Fetches a single download record directly from Room database.
+     */
+    suspend fun getDownloadByIdOnce(downloadId: Long): DownloadEntity? = withContext(Dispatchers.IO) {
+        downloadDao.getDownloadByIdOnce(downloadId)
     }
 
     /**

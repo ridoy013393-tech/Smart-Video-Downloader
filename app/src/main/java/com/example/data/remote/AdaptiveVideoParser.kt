@@ -45,50 +45,52 @@ object AdaptiveVideoParser {
         val formats = extractFormats(originalUrl, mainObj, root)
 
         if (formats.isEmpty()) {
-            // Check TikWM API structure: data.play, data.wmplay, data.music, data.hdplay
-            val tikwmPlay = mainObj.optString("play", "").takeIf { it.startsWith("http") }
-            val tikwmWmPlay = mainObj.optString("wmplay", "").takeIf { it.startsWith("http") }
-            val tikwmHdPlay = mainObj.optString("hdplay", "").takeIf { it.startsWith("http") }
-            val tikwmMusic = mainObj.optString("music", "").takeIf { it.startsWith("http") }
+            // Check TikWM API structure: data.hdplay, data.play, data.wmplay, data.music
+            val tikwmHdPlay = resolveTikWmUrl(mainObj.optString("hdplay", ""))
+            val tikwmPlay = resolveTikWmUrl(mainObj.optString("play", ""))
+            val tikwmWmPlay = resolveTikWmUrl(mainObj.optString("wmplay", ""))
+            val tikwmMusic = resolveTikWmUrl(mainObj.optString("music", ""))
 
-            if (tikwmPlay != null || tikwmHdPlay != null) {
+            if (tikwmHdPlay != null || tikwmPlay != null) {
                 val tikwmFormats = mutableListOf<MediaQualityOption>()
-                val sizeStr = extractSize(mainObj)
+                val standardSizeStr = extractSize(mainObj)
+                val hdSizeBytes = mainObj.optLong("hd_size", 0L)
+                val hdSizeStr = if (hdSizeBytes > 0L) formatBytes(hdSizeBytes) else standardSizeStr
 
-                // 1. Direct CDN Play stream (No watermark, 100% reliable 200 OK stream) ALWAYS FIRST
-                if (tikwmPlay != null) {
-                    tikwmFormats.add(
-                        MediaQualityOption(
-                            quality = "HD (No Watermark)",
-                            downloadUrl = tikwmPlay,
-                            audioUrl = null,
-                            format = "mp4",
-                            fileSize = sizeStr,
-                            mediaType = MediaType.VIDEO,
-                            hasAudio = true
-                        )
-                    )
-                }
-
-                // 2. High Definition alternative (if available and not pointing to restricted endpoint)
-                if (tikwmHdPlay != null && !tikwmHdPlay.contains("tikwm.com/video/media/")) {
+                // 1. True Full HD (hdplay, no watermark) ALWAYS FIRST when available
+                if (tikwmHdPlay != null) {
                     tikwmFormats.add(
                         MediaQualityOption(
                             quality = "HD 1080p (No Watermark)",
                             downloadUrl = tikwmHdPlay,
                             audioUrl = null,
                             format = "mp4",
-                            fileSize = sizeStr,
+                            fileSize = hdSizeStr,
                             mediaType = MediaType.VIDEO,
                             hasAudio = true
                         )
                     )
                 }
 
-                if (tikwmWmPlay != null && tikwmWmPlay != tikwmPlay) {
+                // 2. Direct Standard Play stream (no watermark)
+                if (tikwmPlay != null && tikwmPlay != tikwmHdPlay) {
                     tikwmFormats.add(
                         MediaQualityOption(
-                            quality = "Standard (With Watermark)",
+                            quality = if (tikwmHdPlay == null) "HD (No Watermark)" else "Standard (No Watermark)",
+                            downloadUrl = tikwmPlay,
+                            audioUrl = null,
+                            format = "mp4",
+                            fileSize = standardSizeStr,
+                            mediaType = MediaType.VIDEO,
+                            hasAudio = true
+                        )
+                    )
+                }
+
+                if (tikwmWmPlay != null && tikwmWmPlay != tikwmPlay && tikwmWmPlay != tikwmHdPlay) {
+                    tikwmFormats.add(
+                        MediaQualityOption(
+                            quality = "With Watermark",
                             downloadUrl = tikwmWmPlay,
                             audioUrl = null,
                             format = "mp4",
@@ -536,14 +538,48 @@ object AdaptiveVideoParser {
             }
         }
 
-        // Sort to prioritize Full Video + Audio options at the top
+        // Sort to prioritize highest-resolution Video + Audio options at the top
         return result.distinctBy { "${it.quality}_${it.format}_${it.downloadUrl}_${it.audioUrl}" }
             .sortedWith(
                 compareByDescending<MediaQualityOption> { it.mediaType == MediaType.VIDEO && it.hasAudio }
                     .thenByDescending { it.mediaType == MediaType.VIDEO }
+                    .thenByDescending { if (it.mediaType == MediaType.VIDEO) parseResolutionScore(it.quality) else 0 }
+                    .thenByDescending { if (it.mediaType == MediaType.VIDEO) it.format.equals("mp4", ignoreCase = true) else false }
+                    .thenByDescending { if (it.mediaType == MediaType.VIDEO) it.audioUrl == null else false }
                     .thenByDescending { it.hasAudio }
                     .thenByDescending { it.mediaType == MediaType.AUDIO }
+                    .thenByDescending { if (it.mediaType == MediaType.AUDIO) parseAudioBitrateScore(it.quality) else 0 }
             )
+    }
+
+    private fun resolveTikWmUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isBlank() || trimmed.equals("null", ignoreCase = true) -> null
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("/") -> "https://www.tikwm.com$trimmed"
+            else -> null
+        }
+    }
+
+    private fun parseResolutionScore(quality: String): Int {
+        val q = quality.lowercase(Locale.ROOT)
+        return when {
+            q.contains("4320") || q.contains("8k") -> 4320
+            q.contains("2160") || q.contains("4k") -> 2160
+            q.contains("1440") || q.contains("2k") -> 1440
+            q.contains("1080") || q.contains("fhd") || q.contains("full hd") -> 1080
+            q.contains("720") || q.contains("hd") -> 720
+            q.contains("480") || q.contains("sd") -> 480
+            q.contains("360") -> 360
+            q.contains("240") -> 240
+            q.contains("144") -> 144
+            else -> 0
+        }
+    }
+
+    private fun parseAudioBitrateScore(quality: String): Int {
+        return Regex("(\\d+)").find(quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
     private data class RawFormatInfo(
@@ -567,6 +603,9 @@ object AdaptiveVideoParser {
         }
         val q = rawQuality.trim()
         return when {
+            q.equals("4320", true) || q.equals("4320p", true) || q.equals("8k", true) -> "4320p 8K"
+            q.equals("2160", true) || q.equals("2160p", true) || q.equals("4k", true) -> "2160p 4K UHD"
+            q.equals("1440", true) || q.equals("1440p", true) || q.equals("2k", true) -> "1440p 2K QHD"
             q.equals("1080", true) || q.equals("1080p", true) -> "1080p Full HD"
             q.equals("720", true) || q.equals("720p", true) -> "720p HD"
             q.equals("480", true) || q.equals("480p", true) -> "480p SD"

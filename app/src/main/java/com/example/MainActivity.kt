@@ -120,6 +120,12 @@ class MainActivity : ComponentActivity() {
                 if (missing.isNotEmpty()) {
                     permissionsLauncher.launch(missing.toTypedArray())
                 }
+
+                // Safely start Telegram Bot foreground service while app is in the foreground (Android 12-15+ safe)
+                val app = applicationContext as? SmartDownloaderApplication
+                if (app != null && app.userSettings.telegramBotEnabled.value && app.userSettings.telegramRunInBackground.value) {
+                    com.example.service.TelegramBotForegroundService.start(this@MainActivity)
+                }
             }
 
             // Check permissions and clipboard every time app enters ON_RESUME lifecycle
@@ -218,7 +224,6 @@ fun MainAppContent(
 
     val queueDownloads by viewModel.queueDownloads.collectAsStateWithLifecycle()
     val favoriteDownloads by viewModel.favoriteDownloads.collectAsStateWithLifecycle()
-    val isTelegramPolling by viewModel.isTelegramPolling.collectAsStateWithLifecycle()
     val activeDownloadingCount = queueDownloads.count { it.status == DownloadStatus.DOWNLOADING }
 
     val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsStateWithLifecycle()
@@ -294,7 +299,7 @@ fun MainAppContent(
                         Screen.HOME.route -> "Smart Downloader"
                         Screen.PLAYER.route -> "Media Player"
                         Screen.DOWNLOADER.route -> "Downloads"
-                        Screen.BOT.route -> "Telegram Auto-Bot"
+                        Screen.BOT.route -> "Bot Control"
                         Screen.SETTINGS.route -> "Settings"
                         Screen.ABOUT.route -> "About & Developer"
                         else -> "Smart Downloader"
@@ -303,20 +308,14 @@ fun MainAppContent(
                         Screen.HOME.route -> "Turbo 8-Thread Video Engine"
                         Screen.PLAYER.route -> "Offline Audio & Video Library"
                         Screen.DOWNLOADER.route -> "Queue & Saved Media"
-                        Screen.BOT.route -> "Automated Link Listener"
+                        Screen.BOT.route -> "Quick Toggle"
                         else -> null
                     },
                     onBackClick = if (isSubScreen) {
                         { navController.popBackStack() }
                     } else null,
-                    onBotClick = if (!isSubScreen) {
-                        {
-                            navController.navigate(Screen.BOT.route) {
-                                launchSingleTop = true
-                            }
-                        }
-                    } else null,
-                    isBotActive = isTelegramPolling,
+                    onBotClick = null,
+                    isBotActive = false,
                     onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
                         {
                             navController.navigate(Screen.SETTINGS.route) {
@@ -484,7 +483,6 @@ fun MainAppContent(
                             Button(
                                 onClick = {
                                     onRequestPermissions()
-                                    PermissionManager.openAppSettings(context)
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ElegantLavender,
@@ -597,6 +595,11 @@ fun MainAppContent(
                         AboutScreen(
                             onNavigateBack = {
                                 navController.popBackStack()
+                            },
+                            onNavigateToHiddenBot = {
+                                navController.navigate(Screen.BOT.route) {
+                                    launchSingleTop = true
+                                }
                             },
                             viewModel = viewModel
                         )

@@ -131,7 +131,7 @@ class UserSettings(context: Context) {
     private val _telegramAudioOnlyMode = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_AUDIO_ONLY_MODE, false))
     val telegramAudioOnlyMode: StateFlow<Boolean> = _telegramAudioOnlyMode.asStateFlow()
 
-    private val _showTelegramInNav = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TELEGRAM_IN_NAV, true))
+    private val _showTelegramInNav = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TELEGRAM_IN_NAV, false))
     val showTelegramInNav: StateFlow<Boolean> = _showTelegramInNav.asStateFlow()
 
     private fun loadTheme(): AppTheme {
@@ -349,6 +349,12 @@ class UserSettings(context: Context) {
         _showTelegramInNav.value = show
     }
 
+    fun getTelegramLastUpdateOffset(): Long = prefs.getLong(KEY_TELEGRAM_LAST_OFFSET, 0L)
+
+    fun setTelegramLastUpdateOffset(offset: Long) {
+        prefs.edit().putLong(KEY_TELEGRAM_LAST_OFFSET, offset).apply()
+    }
+
     fun saveVideoPlaybackPosition(key: String, positionMs: Long) {
         if (key.isNotBlank()) {
             prefs.edit().putLong("vid_pos_${key.hashCode()}", positionMs).apply()
@@ -404,5 +410,6 @@ class UserSettings(context: Context) {
         private const val KEY_TELEGRAM_DEFAULT_QUALITY = "telegram_default_quality"
         private const val KEY_TELEGRAM_AUDIO_ONLY_MODE = "telegram_audio_only_mode"
         private const val KEY_SHOW_TELEGRAM_IN_NAV = "show_telegram_in_nav"
+        private const val KEY_TELEGRAM_LAST_OFFSET = "telegram_last_update_offset"
     }
 }

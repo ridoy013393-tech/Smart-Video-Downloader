@@ -41,11 +41,6 @@ class SmartDownloaderApplication : Application(), ImageLoaderFactory {
         instance = this
         notificationHelper.setupNotificationChannels()
         notificationHelper.cleanStaleNotifications()
-
-        // Start Telegram Bot Service if configured and enabled
-        if (userSettings.telegramBotEnabled.value && userSettings.telegramRunInBackground.value) {
-            com.example.service.TelegramBotForegroundService.start(this)
-        }
     }
 
     override fun newImageLoader(): ImageLoader {

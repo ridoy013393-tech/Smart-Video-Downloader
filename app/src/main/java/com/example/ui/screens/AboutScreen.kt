@@ -59,6 +59,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,6 +94,7 @@ import com.example.util.AppConfig
 @Composable
 fun AboutScreen(
     onNavigateBack: () -> Unit,
+    onNavigateToHiddenBot: () -> Unit = {},
     viewModel: MainViewModel? = null,
     modifier: Modifier = Modifier
 ) {
@@ -105,6 +108,8 @@ fun AboutScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
     Column(
         modifier = modifier
@@ -168,7 +173,23 @@ fun AboutScreen(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = ElegantLavender.copy(alpha = 0.15f),
-                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastVersionTapMs > 2500L) {
+                                versionTapCount = 1
+                            } else {
+                                versionTapCount += 1
+                            }
+                            lastVersionTapMs = now
+                            if (versionTapCount >= 5) {
+                                versionTapCount = 0
+                                onNavigateToHiddenBot()
+                            }
+                        }
+                        .testTag("about_version_badge")
                 ) {
                     Text(
                         text = "Version $appVersion (Build $buildNumber)",

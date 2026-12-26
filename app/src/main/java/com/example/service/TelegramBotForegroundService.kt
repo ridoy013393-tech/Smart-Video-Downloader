@@ -98,6 +98,7 @@ class TelegramBotForegroundService : Service() {
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            stopSelf()
         }
     }
 
@@ -138,17 +139,10 @@ class TelegramBotForegroundService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("🤖 Telegram Bot Active • Dev @ridoy4215")
-            .setContentText("Listening for video download links from bot")
-            .setSubText("@ridoy4215")
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle("🤖 Telegram Bot Active • Dev @ridoy4215")
-                    .setSummaryText("Smart Downloader • @ridoy4215")
-                    .bigText("Listening for YouTube & TikTok video links from @Permission51_bot\n👨‍💻 Developer: @ridoy4215")
-            )
+            .setContentTitle("Bot Service Active")
+            .setContentText("Ready to receive video links")
             .setContentIntent(pendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Bot", stopPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setShowWhen(false)
