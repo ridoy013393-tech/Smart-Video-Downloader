@@ -61,8 +61,9 @@ class VideoDownloadWorker(
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
         .protocols(listOf(Protocol.HTTP_1_1))
         .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -157,7 +158,7 @@ class VideoDownloadWorker(
                 }
 
                 val readBufferSize = 128 * 1024
-                val writeBatchSize = 512 * 1024
+                val writeBatchSize = 1024 * 1024
                 body.byteStream().use { inputStream ->
                     RandomAccessFile(targetFile, "rw").use { randomAccessFile ->
                         if (currentDownloaded > 0 && code == 206) {

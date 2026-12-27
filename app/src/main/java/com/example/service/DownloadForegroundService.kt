@@ -32,6 +32,52 @@ class DownloadForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var notificationHelper: NotificationHelper
     private lateinit var notificationManager: NotificationManager
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    private fun acquireDownloadLocks() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                wakeLock = pm?.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                    "SmartDownloader::LargeDownloadWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(6 * 60 * 60 * 1000L) // Up to 6 hours safety cap
+            }
+        } catch (_: Exception) {}
+
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "SmartDownloader::LargeDownloadWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseDownloadLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {}
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {}
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -42,6 +88,7 @@ class DownloadForegroundService : Service() {
         // Immediately start in foreground to satisfy Android O+ and Android 14+ background execution policies
         val initialNotification = notificationHelper.buildInitialForegroundNotification()
         startForegroundCompat(initialNotification)
+        acquireDownloadLocks()
 
         observeActiveDownloads()
     }
@@ -49,6 +96,7 @@ class DownloadForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
+                releaseDownloadLocks()
                 try {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     notificationManager.cancel(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE)
@@ -62,6 +110,7 @@ class DownloadForegroundService : Service() {
                 // Ensure foreground notification is present
                 val initialNotification = notificationHelper.buildInitialForegroundNotification()
                 startForegroundCompat(initialNotification)
+                acquireDownloadLocks()
             }
         }
         return START_STICKY
@@ -107,6 +156,7 @@ class DownloadForegroundService : Service() {
                         // Check if all downloads finished or paused
                         checkIfShouldStop(repository)
                     } else if (activeList.size == 1) {
+                        acquireDownloadLocks()
                         val singleItem = activeList.first()
                         val title = withContext(Dispatchers.IO) {
                             app.database.downloadDao().getDownloadByIdOnce(singleItem.id)?.title ?: "Downloading Video"
@@ -125,6 +175,7 @@ class DownloadForegroundService : Service() {
                         )
                         safeNotify(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE, notification)
                     } else {
+                        acquireDownloadLocks()
                         // Multiple downloads in progress: create an aggregate notification
                         val totalDownloaded = activeList.sumOf { it.downloadedBytes }
                         val totalSize = activeList.sumOf { if (it.totalBytes > 0) it.totalBytes else 0L }
@@ -167,6 +218,7 @@ class DownloadForegroundService : Service() {
         }
 
         if (!hasActiveDownloads && !hasActiveInLiveProgress) {
+            releaseDownloadLocks()
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 notificationManager.cancel(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE)
@@ -180,6 +232,7 @@ class DownloadForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releaseDownloadLocks()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
             notificationManager.cancel(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE)

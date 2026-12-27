@@ -172,7 +172,7 @@ object MediaStoreHelper {
                 // Stream bytes from working temp file to MediaStore OutputStream
                 resolver.openOutputStream(insertedUri)?.use { outputStream ->
                     FileInputStream(tempFile).use { inputStream ->
-                        inputStream.copyTo(outputStream, bufferSize = 64 * 1024)
+                        inputStream.copyTo(outputStream, bufferSize = 1024 * 1024)
                     }
                     outputStream.flush()
                 } ?: throw IllegalStateException("Failed to open output stream for MediaStore Uri")
@@ -215,7 +215,7 @@ object MediaStoreHelper {
                 val destinationFile = FileUtils.getUniqueFile(targetDir, sanitizedFilename)
                 FileInputStream(tempFile).use { input ->
                     FileOutputStream(destinationFile).use { output ->
-                        input.copyTo(output)
+                        input.copyTo(output, bufferSize = 1024 * 1024)
                         output.flush()
                     }
                 }
