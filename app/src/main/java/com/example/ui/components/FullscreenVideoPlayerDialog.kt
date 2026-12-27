@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -131,17 +132,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.UserSettings
+import com.example.data.model.MediaType
 import com.example.media.AudioEffectsController
 import com.example.media.MediaTrack
 import com.example.service.MediaPlaybackService
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantDarkSurface
+import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantLavender
 import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextSecondary
+import com.example.util.FileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -171,7 +176,9 @@ fun FullscreenVideoPlayerDialog(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val service = MediaPlaybackService.instance
+    val service by MediaPlaybackService.serviceInstance.collectAsStateWithLifecycle()
+    val livePlayer by MediaPlaybackService.playerInstance.collectAsStateWithLifecycle()
+    val playbackError by MediaPlaybackService.playbackError.collectAsStateWithLifecycle()
     val userSettings = remember { UserSettings(context) }
 
     // Live Media3 Service State
@@ -428,11 +435,12 @@ fun FullscreenVideoPlayerDialog(
             .background(Color.Black)
             .testTag("fullscreen_video_player_root")
     ) {
-        // 1. Edge-to-Edge Video Canvas with Pinch-to-Zoom & Pan transform
+        // 1. Edge-to-Edge TextureView-backed Video Canvas (renders cleanly inside Compose zoom/pan layers)
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = service?.getPlayer()
+                val inflated = LayoutInflater.from(ctx).inflate(R.layout.view_player_texture, null, false) as PlayerView
+                inflated.apply {
+                    player = livePlayer ?: service?.getPlayer()
                     useController = false
                     this.resizeMode = resizeMode
                     layoutParams = FrameLayout.LayoutParams(
@@ -442,8 +450,8 @@ fun FullscreenVideoPlayerDialog(
                 }
             },
             update = { playerView ->
-                val currentPlayer = service?.getPlayer()
-                if (playerView.player != currentPlayer) {
+                val currentPlayer = livePlayer ?: service?.getPlayer()
+                if (playerView.player !== currentPlayer) {
                     playerView.player = currentPlayer
                 }
                 if (playerView.resizeMode != resizeMode) {
@@ -704,7 +712,7 @@ fun FullscreenVideoPlayerDialog(
             )
 
             // 8. Buffering Spinner
-            if (isBuffering) {
+            if (isBuffering && playbackError == null) {
                 CircularProgressIndicator(
                     color = ElegantLavender,
                     modifier = Modifier
@@ -712,6 +720,87 @@ fun FullscreenVideoPlayerDialog(
                         .size(54.dp),
                     strokeWidth = 3.5.dp
                 )
+            }
+
+            // 8b. Playback Error Recovery Card (never leaves the user staring at a dead black screen!)
+            val errorMessage = playbackError
+            if (errorMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, ElegantError.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 28.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = ElegantError,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = "ভিডিও চালানো যায়নি",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElegantTextSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ElegantLavender,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { service?.retryCurrentTrack() }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "আবার চেষ্টা",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        FileUtils.openFile(context, track.filePath, MediaType.VIDEO)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "External Player",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // 9. Smart Resume Prompt Chip
@@ -1393,9 +1482,10 @@ fun FullscreenVideoPlayerDialog(
         )
     }
 
-    if (showEqualizerDialog && service != null) {
+    val activeService = service
+    if (showEqualizerDialog && activeService != null) {
         SoundEqualizerDialog(
-            audioEffects = service.audioEffectsController,
+            audioEffects = activeService.audioEffectsController,
             onDismiss = { showEqualizerDialog = false }
         )
     }

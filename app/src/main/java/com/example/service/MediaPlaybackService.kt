@@ -1,44 +1,48 @@
 package com.example.service
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.MediaStore
+import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 import com.example.MainActivity
 import com.example.R
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.AudioManager
-import android.net.Uri
 import com.example.data.model.MediaType
 import com.example.media.AudioEffectsController
 import com.example.media.MediaTrack
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +53,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
 
 data class SelectableMediaTrack(
     val groupIndex: Int,
@@ -69,12 +76,16 @@ data class StreamMetadata(
 )
 
 /**
- * AndroidX Media3 MediaSessionService providing continuous background media playback.
- * Continues audio playback when:
- * - Screen is turned off / locked (WAKE_LOCK acquired)
- * - User navigates away or presses home button
- * - Video is running but screen is locked -> audio continues playing seamlessly
- * - Bluetooth / Headset controls (Play, Pause, Next, Prev, Headset unplug pause) are handled.
+ * AndroidX Media3 MediaSessionService providing reliable foreground & background playback.
+ *
+ * Key reliability guarantees:
+ * - Exposes reactive StateFlows for serviceInstance & playerInstance so Compose players
+ *   always attach cleanly even on cold starts.
+ * - Resolves playable URIs with automatic fallback between file://, content:// (MediaStore),
+ *   and FileProvider URIs + explicit MIME types.
+ * - Handles PlaybackException with clear user-facing errors, automatic URI fallback retry,
+ *   and manual retry support.
+ * - Initializes hardware AudioEffects lazily only after a real audioSessionId is active.
  */
 @OptIn(UnstableApi::class)
 class MediaPlaybackService : MediaSessionService() {
@@ -88,12 +99,12 @@ class MediaPlaybackService : MediaSessionService() {
     val audioEffectsController = AudioEffectsController()
 
     private var currentArtworkBitmap: Bitmap? = null
+    private var triedFallbackForTrackId: String? = null
+    private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                // When screen turns off:
-                // If background playback is enabled, allow audio to continue playing
                 val userSettings = com.example.SmartDownloaderApplication.instance.userSettings
                 val track = _currentTrack.value
                 if (track?.mediaType == MediaType.VIDEO && !userSettings.backgroundPlayback.value) {
@@ -106,6 +117,7 @@ class MediaPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        _serviceInstance.value = this
 
         createNotificationChannel()
 
@@ -127,15 +139,15 @@ class MediaPlaybackService : MediaSessionService() {
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
+                /* minBufferMs = */ 10_000,
                 /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -153,8 +165,7 @@ class MediaPlaybackService : MediaSessionService() {
 
         player.addListener(PlayerEventListener())
         this.exoPlayer = player
-
-        audioEffectsController.initAudioEffects(player.audioSessionId)
+        _playerInstance.value = player
 
         val activityIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -170,14 +181,15 @@ class MediaPlaybackService : MediaSessionService() {
             .setSessionActivity(pendingIntent)
             .build()
 
+        // Initial foreground notification right away to satisfy Android 12-15 FGS deadline
+        updateNotification()
+
         pendingTrackToPlay?.let { track ->
-            playTrack(track, pendingPlaylistToPlay ?: listOf(track))
+            val list = pendingPlaylistToPlay ?: listOf(track)
             pendingTrackToPlay = null
             pendingPlaylistToPlay = null
+            playTrack(track, list)
         }
-
-        // Initial foreground notification to satisfy Android Service lifecycle
-        updateNotification()
 
         // Continuous progress & A-B loop updater
         serviceScope.launch {
@@ -186,8 +198,14 @@ class MediaPlaybackService : MediaSessionService() {
                     if (p.playbackState != Player.STATE_IDLE) {
                         val pos = p.currentPosition.coerceAtLeast(0L)
                         _currentPositionMs.value = pos
-                        _durationMs.value = p.duration.coerceAtLeast(0L)
-                        _bufferedPositionMs.value = p.bufferedPosition.coerceAtLeast(0L)
+                        val dur = p.duration
+                        if (dur != C.TIME_UNSET && dur > 0L) {
+                            _durationMs.value = dur
+                        }
+                        val buffered = p.bufferedPosition
+                        if (buffered != C.TIME_UNSET && buffered >= 0L) {
+                            _bufferedPositionMs.value = buffered
+                        }
 
                         val loopA = _abLoopStartMs.value
                         val loopB = _abLoopEndMs.value
@@ -369,58 +387,226 @@ class MediaPlaybackService : MediaSessionService() {
         }
     }
 
-    fun playTrack(track: MediaTrack, playlist: List<MediaTrack> = listOf(track)) {
-        val player = exoPlayer ?: return
-        _playlistState.value = playlist
-        _currentTrack.value = track
-
-        val items = playlist.map { t ->
-            val metadata = androidx.media3.common.MediaMetadata.Builder()
-                .setTitle(t.title)
-                .setArtist(t.artist)
-                .setAlbumTitle(t.album)
-                .setArtworkUri(t.artworkUri)
-                .build()
-
-            MediaItem.Builder()
-                .setMediaId(t.id)
-                .setUri(t.mediaUri)
-                .setMediaMetadata(metadata)
-                .build()
+    /**
+     * Resolves the most reliable playable URI for a MediaTrack on the current Android OS.
+     * - For readable local files, uses file:// (fastest random-access seeking in ExoPlayer).
+     * - Otherwise prefers content:// URI directly from MediaStore/SAF.
+     */
+    private fun resolveBestUri(track: MediaTrack): Uri {
+        val path = track.filePath
+        if (!path.isNullOrBlank()) {
+            if (path.startsWith("content://", ignoreCase = true) || path.startsWith("http", ignoreCase = true)) {
+                return Uri.parse(path)
+            }
+            val file = File(path)
+            if (file.exists() && file.canRead() && file.length() > 0L) {
+                return Uri.fromFile(file)
+            }
         }
+        return track.mediaUri
+    }
 
-        val targetIndex = playlist.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        player.setMediaItems(items, targetIndex, 0L)
+    /**
+     * Builds an alternate URI (MediaStore content://, FileProvider, or file://) to automatically
+     * recover if the primary URI fails with a permissions or datasource exception.
+     */
+    private fun findFallbackUri(track: MediaTrack, failedUri: Uri): Uri? {
+        val path = track.filePath
+        // 1. If we failed on file://, try the original MediaStore content:// URI or look it up
+        if (failedUri.scheme.equals("file", ignoreCase = true)) {
+            if (track.mediaUri.scheme.equals("content", ignoreCase = true)) {
+                return track.mediaUri
+            }
+            if (!path.isNullOrBlank()) {
+                val mediaStoreUri = lookupMediaStoreUri(path, track.mediaType)
+                if (mediaStoreUri != null) return mediaStoreUri
 
-        // Ensure audio track is enabled and volume is at 100%
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .build()
-
-        _isMuted.value = false
-        player.volume = 1.0f
-
-        // Ensure device media volume is not muted
-        try {
-            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audioManager != null) {
-                val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                if (currentVol == 0 && maxVol > 0) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.6f).toInt(), 0)
+                val file = File(path)
+                if (file.exists() && file.length() > 0L) {
+                    return try {
+                        FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
             }
-        } catch (_: Exception) {}
+        }
 
-        _abLoopStartMs.value = null
-        _abLoopEndMs.value = null
-        player.prepare()
-        player.play()
+        // 2. If we failed on content://, try direct File URI if readable
+        if (failedUri.scheme.equals("content", ignoreCase = true) && !path.isNullOrBlank()) {
+            val file = File(path)
+            if (file.exists() && file.canRead() && file.length() > 0L) {
+                return Uri.fromFile(file)
+            }
+        }
+
+        return null
+    }
+
+    private fun lookupMediaStoreUri(filePath: String, mediaType: MediaType): Uri? {
+        return try {
+            val collection = when (mediaType) {
+                MediaType.AUDIO -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+                else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                }
+            }
+            val projection = arrayOf(MediaStore.MediaColumns._ID)
+            val selection = "${MediaStore.MediaColumns.DATA} = ?"
+            contentResolver.query(collection, projection, selection, arrayOf(filePath), null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    ContentUris.withAppendedId(collection, id)
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun guessMimeType(track: MediaTrack, uri: Uri): String? {
+        val ext = (track.filePath?.substringAfterLast('.', "")
+            ?.takeIf { it.isNotBlank() && it != track.filePath }
+            ?: uri.lastPathSegment?.substringAfterLast('.', "")
+            ?.takeIf { it.isNotBlank() && it != uri.lastPathSegment }
+            ?: "")
+            .lowercase(Locale.ROOT)
+
+        return when (ext) {
+            "mp4", "m4v" -> MimeTypes.VIDEO_MP4
+            "mkv" -> MimeTypes.VIDEO_MATROSKA
+            "webm" -> MimeTypes.VIDEO_WEBM
+            "3gp", "3gpp" -> MimeTypes.VIDEO_H263
+            "mov" -> "video/quicktime"
+            "ts" -> MimeTypes.VIDEO_MP2T
+            "mp3" -> MimeTypes.AUDIO_MPEG
+            "m4a", "mp4a" -> MimeTypes.AUDIO_MP4
+            "aac" -> MimeTypes.AUDIO_AAC
+            "wav" -> MimeTypes.AUDIO_WAV
+            "ogg", "oga" -> MimeTypes.AUDIO_OGG
+            "opus" -> MimeTypes.AUDIO_OPUS
+            "flac" -> MimeTypes.AUDIO_FLAC
+            "amr" -> MimeTypes.AUDIO_AMR_NB
+            else -> {
+                if (ext.isNotBlank()) {
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                } else {
+                    try {
+                        if (uri.scheme == "content") contentResolver.getType(uri) else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildMediaItem(track: MediaTrack, overrideUri: Uri? = null): MediaItem {
+        val resolvedUri = overrideUri ?: resolveBestUri(track)
+        val mime = guessMimeType(track, resolvedUri)
+        val metadata = androidx.media3.common.MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .setArtworkUri(track.artworkUri)
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(resolvedUri)
+            .apply {
+                if (!mime.isNullOrBlank()) {
+                    setMimeType(mime)
+                }
+            }
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    fun playTrack(track: MediaTrack, playlist: List<MediaTrack> = listOf(track)) {
+        val player = exoPlayer ?: run {
+            pendingTrackToPlay = track
+            pendingPlaylistToPlay = playlist
+            return
+        }
+
+        triedFallbackForTrackId = null
+        _playbackError.value = null
+        _playlistState.value = playlist
+        _currentTrack.value = track
+        _currentPositionMs.value = 0L
+        _durationMs.value = track.durationMs.coerceAtLeast(0L)
+        _bufferedPositionMs.value = 0L
+        _isBufferingState.value = true
+
+        val items = playlist.map { buildMediaItem(it) }
+        val targetIndex = playlist.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+
+        try {
+            player.stop()
+            player.setMediaItems(items, targetIndex, 0L)
+
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .build()
+
+            _isMuted.value = false
+            player.volume = 1.0f
+
+            // Set media content type appropriately for video vs music
+            val contentType = if (track.mediaType == MediaType.AUDIO) {
+                C.AUDIO_CONTENT_TYPE_MUSIC
+            } else {
+                C.AUDIO_CONTENT_TYPE_MOVIE
+            }
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(contentType)
+                    .build(),
+                /* handleAudioFocus = */ true
+            )
+
+            // Guard against silent 0 stream volume only when user hits play on a track
+            try {
+                val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (audioManager != null) {
+                    val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    if (currentVol == 0 && maxVol > 0) {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.5f).toInt().coerceAtLeast(1), 0)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            _abLoopStartMs.value = null
+            _abLoopEndMs.value = null
+            player.prepare()
+            player.playWhenReady = true
+            player.play()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed starting track: ${track.title}", e)
+            _isBufferingState.value = false
+            _playbackError.value = e.localizedMessage ?: "Unable to play this media file."
+        }
 
         refreshTrackLists()
         loadArtworkBitmap(track.artworkUri)
         updateNotification()
+    }
+
+    fun retryCurrentTrack() {
+        val track = _currentTrack.value ?: return
+        val playlist = _playlistState.value.ifEmpty { listOf(track) }
+        playTrack(track, playlist)
     }
 
     fun pause() {
@@ -429,7 +615,29 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     fun resume() {
-        exoPlayer?.play()
+        val player = exoPlayer ?: return
+        if (_playbackError.value != null) {
+            retryCurrentTrack()
+            return
+        }
+        when (player.playbackState) {
+            Player.STATE_ENDED -> {
+                player.seekTo(0L)
+                _currentPositionMs.value = 0L
+                player.play()
+            }
+            Player.STATE_IDLE -> {
+                if (player.mediaItemCount > 0) {
+                    player.prepare()
+                    player.play()
+                } else {
+                    retryCurrentTrack()
+                }
+            }
+            else -> {
+                player.play()
+            }
+        }
         updateNotification()
     }
 
@@ -442,6 +650,7 @@ class MediaPlaybackService : MediaSessionService() {
             _currentTrack.value = null
             _isPlayingState.value = false
             _isBufferingState.value = false
+            _playbackError.value = null
             _currentPositionMs.value = 0L
             _durationMs.value = 0L
             _playlistState.value = emptyList()
@@ -464,7 +673,7 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     fun seekTo(positionMs: Long) {
-        val total = exoPlayer?.duration?.coerceAtLeast(0L) ?: 0L
+        val total = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val target = if (total > 0L) positionMs.coerceIn(0L, total) else positionMs.coerceAtLeast(0L)
         _currentPositionMs.value = target
         exoPlayer?.seekTo(target)
@@ -472,7 +681,7 @@ class MediaPlaybackService : MediaSessionService() {
 
     fun seekForward(ms: Long = 10000L) {
         val current = exoPlayer?.currentPosition ?: 0L
-        val total = exoPlayer?.duration ?: 0L
+        val total = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val target = if (total > 0L) (current + ms).coerceAtMost(total) else (current + ms)
         _currentPositionMs.value = target
         exoPlayer?.seekTo(target)
@@ -487,15 +696,20 @@ class MediaPlaybackService : MediaSessionService() {
 
     fun skipToNext() {
         if (exoPlayer?.hasNextMediaItem() == true) {
+            _playbackError.value = null
             exoPlayer?.seekToNextMediaItem()
+            exoPlayer?.play()
         }
     }
 
     fun skipToPrevious() {
+        _playbackError.value = null
         if (exoPlayer?.hasPreviousMediaItem() == true) {
             exoPlayer?.seekToPreviousMediaItem()
+            exoPlayer?.play()
         } else {
             exoPlayer?.seekTo(0L)
+            exoPlayer?.play()
         }
     }
 
@@ -614,32 +828,6 @@ class MediaPlaybackService : MediaSessionService() {
         refreshTrackLists()
     }
 
-    fun selectSubtitleLanguage(language: String?) {
-        val player = exoPlayer ?: return
-        val builder = player.trackSelectionParameters.buildUpon()
-        if (language == null) {
-            _subtitlesEnabled.value = false
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else {
-            _subtitlesEnabled.value = true
-            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setPreferredTextLanguage(language)
-        }
-        player.trackSelectionParameters = builder.build()
-        refreshTrackLists()
-    }
-
-    fun selectAudioLanguage(language: String?) {
-        val player = exoPlayer ?: return
-        if (language != null) {
-            player.trackSelectionParameters = player.trackSelectionParameters
-                .buildUpon()
-                .setPreferredAudioLanguage(language)
-                .build()
-            refreshTrackLists()
-        }
-    }
-
     fun attachExternalSubtitle(subtitleUri: Uri) {
         val player = exoPlayer ?: return
         val currentTrk = _currentTrack.value ?: return
@@ -647,7 +835,7 @@ class MediaPlaybackService : MediaSessionService() {
         val wasPlaying = player.isPlaying
         val currentIndex = player.currentMediaItemIndex
 
-        val uriStr = subtitleUri.toString().lowercase(java.util.Locale.ROOT)
+        val uriStr = subtitleUri.toString().lowercase(Locale.ROOT)
         val mime = when {
             uriStr.endsWith(".vtt") -> MimeTypes.TEXT_VTT
             uriStr.endsWith(".ass") || uriStr.endsWith(".ssa") -> MimeTypes.TEXT_SSA
@@ -667,6 +855,7 @@ class MediaPlaybackService : MediaSessionService() {
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
 
+        val baseUri = resolveBestUri(currentTrk)
         val metadata = androidx.media3.common.MediaMetadata.Builder()
             .setTitle(currentTrk.title)
             .setArtist(currentTrk.artist)
@@ -675,7 +864,7 @@ class MediaPlaybackService : MediaSessionService() {
             .build()
 
         val updatedItem = MediaItem.Builder()
-            .setUri(currentTrk.mediaUri)
+            .setUri(baseUri)
             .setMediaId(currentTrk.id)
             .setMediaMetadata(metadata)
             .setSubtitleConfigurations(listOf(subConfig))
@@ -710,7 +899,7 @@ class MediaPlaybackService : MediaSessionService() {
                 when (group.type) {
                     C.TRACK_TYPE_AUDIO -> {
                         val langName = format.language?.let { code ->
-                            try { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { code } } catch (_: Exception) { code }
+                            try { Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code } } catch (_: Exception) { code }
                         }
                         val label = format.label ?: langName ?: "Track ${audioList.size + 1}"
                         val ch = when {
@@ -734,7 +923,7 @@ class MediaPlaybackService : MediaSessionService() {
                     C.TRACK_TYPE_TEXT -> {
                         val langName = format.language?.let { code ->
                             if (code == "custom") null else {
-                                try { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { code } } catch (_: Exception) { code }
+                                try { Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code } } catch (_: Exception) { code }
                             }
                         }
                         val label = format.label ?: langName ?: "Subtitle ${subList.size + 1}"
@@ -755,19 +944,18 @@ class MediaPlaybackService : MediaSessionService() {
         _availableAudioTracks.value = audioList
         _availableSubtitleTracks.value = subList
 
-        // Update technical stream telemetry
         val vFmt = player.videoFormat
         val aFmt = player.audioFormat
         val vCodec = vFmt?.sampleMimeType?.substringAfterLast("/")?.uppercase()?.replace("AVC", "H.264")?.replace("HEVC", "H.265")
         val aCodec = aFmt?.sampleMimeType?.substringAfterLast("/")?.uppercase()
-        val fps = if (vFmt != null && vFmt.frameRate > 0f) String.format(java.util.Locale.US, "%.0f fps", vFmt.frameRate) else null
+        val fps = if (vFmt != null && vFmt.frameRate > 0f) String.format(Locale.US, "%.0f fps", vFmt.frameRate) else null
         val bitrateMbps = when {
-            vFmt != null && vFmt.bitrate > 0 -> String.format(java.util.Locale.US, "%.1f Mbps", vFmt.bitrate / 1_000_000f)
+            vFmt != null && vFmt.bitrate > 0 -> String.format(Locale.US, "%.1f Mbps", vFmt.bitrate / 1_000_000f)
             aFmt != null && aFmt.bitrate > 0 -> "${aFmt.bitrate / 1000} kbps"
             else -> null
         }
         val res = if (vFmt != null && vFmt.width > 0 && vFmt.height > 0) "${vFmt.width}×${vFmt.height}" else ""
-        val sampleRateKhz = if (aFmt != null && aFmt.sampleRate > 0) String.format(java.util.Locale.US, "%.1f kHz", aFmt.sampleRate / 1000f) else null
+        val sampleRateKhz = if (aFmt != null && aFmt.sampleRate > 0) String.format(Locale.US, "%.1f kHz", aFmt.sampleRate / 1000f) else null
 
         _streamMetadata.value = StreamMetadata(
             resolutionLabel = res,
@@ -796,14 +984,24 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     private inner class PlayerEventListener : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            if (audioSessionId > 0 && audioSessionId != attachedAudioSessionId) {
+                attachedAudioSessionId = audioSessionId
+                try {
+                    audioEffectsController.initAudioEffects(audioSessionId)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Audio effects attach skipped: ${e.message}")
+                }
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlayingState.value = isPlaying
             if (isPlaying) {
-                // Only acquire partial wakeLock for audio files.
-                // Video playback will safely stop when screen turns off.
+                _playbackError.value = null
                 if (_currentTrack.value?.mediaType == MediaType.AUDIO) {
                     try {
-                        wakeLock?.acquire(10 * 60 * 1000L) // Safe partial wakelock for background audio
+                        wakeLock?.acquire(10 * 60 * 1000L)
                     } catch (_: Exception) {}
                 }
             } else {
@@ -820,6 +1018,7 @@ class MediaPlaybackService : MediaSessionService() {
                 val found = _playlistState.value.find { it.id == id }
                 if (found != null) {
                     _currentTrack.value = found
+                    _playbackError.value = null
                     _abLoopStartMs.value = null
                     _abLoopEndMs.value = null
                     loadArtworkBitmap(found.artworkUri)
@@ -843,8 +1042,63 @@ class MediaPlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             _isBufferingState.value = playbackState == Player.STATE_BUFFERING
             if (playbackState == Player.STATE_READY) {
-                _durationMs.value = exoPlayer?.duration?.coerceAtLeast(0L) ?: 0L
+                _playbackError.value = null
+                val dur = exoPlayer?.duration
+                if (dur != null && dur != C.TIME_UNSET && dur > 0L) {
+                    _durationMs.value = dur
+                }
                 refreshTrackLists()
+            }
+            updateNotification()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val player = exoPlayer
+            val track = _currentTrack.value
+            val failedUri = player?.currentMediaItem?.localConfiguration?.uri
+
+            Log.e(TAG, "ExoPlayer error (${error.errorCodeName}) for ${track?.title} uri=$failedUri", error)
+
+            // One-shot automatic URI fallback recovery (file:// <-> MediaStore content:// <-> FileProvider)
+            if (player != null && track != null && failedUri != null && triedFallbackForTrackId != track.id) {
+                val fallbackUri = findFallbackUri(track, failedUri)
+                if (fallbackUri != null && fallbackUri != failedUri) {
+                    triedFallbackForTrackId = track.id
+                    Log.i(TAG, "Retrying playback with fallback URI: $fallbackUri")
+                    try {
+                        val fallbackItem = buildMediaItem(track, overrideUri = fallbackUri)
+                        val idx = player.currentMediaItemIndex
+                        if (idx in 0 until player.mediaItemCount) {
+                            player.replaceMediaItem(idx, fallbackItem)
+                            player.seekTo(idx, 0L)
+                        } else {
+                            player.setMediaItem(fallbackItem, 0L)
+                        }
+                        player.prepare()
+                        player.playWhenReady = true
+                        player.play()
+                        return
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Fallback playback attempt failed", e)
+                    }
+                }
+            }
+
+            _isBufferingState.value = false
+            _isPlayingState.value = false
+            _playbackError.value = when (error.errorCode) {
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                    "ফাইলটি ফোনে খুঁজে পাওয়া যায়নি।"
+                PlaybackException.ERROR_CODE_IO_NO_PERMISSION ->
+                    "ফাইলটি চালানোর পারমিশন নেই। অনুগ্রহ করে স্টোরেজ পারমিশন দিন।"
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                    "এই ফরম্যাট বা কোডেক এই প্লেয়ারে সাপোর্ট করছে না। External Player দিয়ে চালিয়ে দেখুন।"
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                    "ফাইলটি অসম্পূর্ণ বা নষ্ট (corrupted)। আবার ডাউনলোড করুন।"
+                else ->
+                    "প্লে করা যাচ্ছে না: ${error.localizedMessage ?: error.errorCodeName}"
             }
             updateNotification()
         }
@@ -854,6 +1108,9 @@ class MediaPlaybackService : MediaSessionService() {
         sleepTimerJob?.cancel()
         serviceScope.cancel()
         instance = null
+        _serviceInstance.value = null
+        _playerInstance.value = null
+        attachedAudioSessionId = C.AUDIO_SESSION_ID_UNSET
         try {
             unregisterReceiver(screenStateReceiver)
         } catch (_: Exception) {}
@@ -871,6 +1128,7 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "MediaPlaybackService"
         const val CHANNEL_ID = "media_playback_channel"
         const val NOTIFICATION_ID = 1002
 
@@ -880,11 +1138,24 @@ class MediaPlaybackService : MediaSessionService() {
         const val ACTION_NEXT = "com.example.action.MEDIA_NEXT"
         const val ACTION_STOP = "com.example.action.MEDIA_STOP"
 
+        @Volatile
         var instance: MediaPlaybackService? = null
             private set
 
+        private val _serviceInstance = MutableStateFlow<MediaPlaybackService?>(null)
+        val serviceInstance = _serviceInstance.asStateFlow()
+
+        private val _playerInstance = MutableStateFlow<ExoPlayer?>(null)
+        val playerInstance = _playerInstance.asStateFlow()
+
         private val _currentTrack = MutableStateFlow<MediaTrack?>(null)
         val currentTrack = _currentTrack.asStateFlow()
+
+        private val _playbackRequestToken = MutableStateFlow(0L)
+        val playbackRequestToken = _playbackRequestToken.asStateFlow()
+
+        private val _playbackError = MutableStateFlow<String?>(null)
+        val playbackError = _playbackError.asStateFlow()
 
         private val _isPlayingState = MutableStateFlow(false)
         val isPlayingState = _isPlayingState.asStateFlow()
@@ -944,13 +1215,24 @@ class MediaPlaybackService : MediaSessionService() {
         private var pendingPlaylistToPlay: List<MediaTrack>? = null
 
         fun startServiceAndPlay(context: Context, track: MediaTrack, playlist: List<MediaTrack> = listOf(track)) {
-            val intent = Intent(context, MediaPlaybackService::class.java)
-            if (instance != null) {
-                instance?.playTrack(track, playlist)
+            // Update reactive UI state immediately so fullscreen players appear instantaneously
+            _playbackError.value = null
+            _isBufferingState.value = true
+            _currentTrack.value = track
+            _playlistState.value = playlist
+            _currentPositionMs.value = 0L
+            _durationMs.value = track.durationMs.coerceAtLeast(0L)
+            _playbackRequestToken.value = _playbackRequestToken.value + 1L
+
+            val activeInstance = instance
+            if (activeInstance != null) {
+                activeInstance.playTrack(track, playlist)
             } else {
                 pendingTrackToPlay = track
                 pendingPlaylistToPlay = playlist
             }
+
+            val intent = Intent(context, MediaPlaybackService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -969,6 +1251,7 @@ class MediaPlaybackService : MediaSessionService() {
             _currentTrack.value = null
             _isPlayingState.value = false
             _isBufferingState.value = false
+            _playbackError.value = null
             _currentPositionMs.value = 0L
             _durationMs.value = 0L
             _playlistState.value = emptyList()

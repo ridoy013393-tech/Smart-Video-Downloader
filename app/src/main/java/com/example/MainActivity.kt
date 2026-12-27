@@ -242,18 +242,26 @@ fun MainAppContent(
 
     // Background playback state from MediaPlaybackService
     val currentTrack by com.example.service.MediaPlaybackService.currentTrack.collectAsStateWithLifecycle()
+    val playbackRequestToken by com.example.service.MediaPlaybackService.playbackRequestToken.collectAsStateWithLifecycle()
     val isPlaying by com.example.service.MediaPlaybackService.isPlayingState.collectAsStateWithLifecycle()
     val currentPositionMs by com.example.service.MediaPlaybackService.currentPositionMs.collectAsStateWithLifecycle()
     val totalDurationMs by com.example.service.MediaPlaybackService.durationMs.collectAsStateWithLifecycle()
 
     // Persistent video modal state that survives screen lock/unlock and orientation changes
     var isVideoPlayerDismissed by rememberSaveable { mutableStateOf(false) }
-    var showPlayerModalForTrack by remember { mutableStateOf<com.example.media.MediaTrack?>(null) }
+    var isAudioSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(currentTrack?.id) {
+    LaunchedEffect(currentTrack?.id, playbackRequestToken) {
         val trk = currentTrack
-        if (trk != null && trk.mediaType == com.example.data.model.MediaType.VIDEO) {
-            isVideoPlayerDismissed = false
+        if (trk != null && playbackRequestToken > 0L) {
+            if (trk.mediaType == com.example.data.model.MediaType.VIDEO) {
+                isVideoPlayerDismissed = false
+                isAudioSheetOpen = false
+            } else {
+                isAudioSheetOpen = true
+            }
+        } else if (trk == null) {
+            isAudioSheetOpen = false
         }
     }
 
@@ -355,7 +363,12 @@ fun MainAppContent(
                             com.example.service.MediaPlaybackService.stopPlaybackService(context)
                         },
                         onClick = {
-                            showPlayerModalForTrack = currentTrack
+                            val active = currentTrack
+                            if (active?.mediaType == com.example.data.model.MediaType.VIDEO) {
+                                isVideoPlayerDismissed = false
+                            } else if (active != null) {
+                                isAudioSheetOpen = true
+                            }
                         }
                     )
 
@@ -548,7 +561,12 @@ fun MainAppContent(
                         com.example.ui.screens.MediaLibraryScreen(
                             onPlayTrack = { track, playlist ->
                                 com.example.service.MediaPlaybackService.startServiceAndPlay(context, track, playlist)
-                                showPlayerModalForTrack = track
+                                if (track.mediaType == com.example.data.model.MediaType.VIDEO) {
+                                    isVideoPlayerDismissed = false
+                                    isAudioSheetOpen = false
+                                } else {
+                                    isAudioSheetOpen = true
+                                }
                             }
                         )
                     }
@@ -636,11 +654,12 @@ fun MainAppContent(
                 }
             }
 
-            // Professional Audio Player Modal Sheet
-            showPlayerModalForTrack?.takeIf { it.mediaType == com.example.data.model.MediaType.AUDIO }?.let { activeAudioTrack ->
+            // Professional Audio Player Modal Sheet (always synced to live currentTrack)
+            val activeAudioTrack = currentTrack?.takeIf { it.mediaType == com.example.data.model.MediaType.AUDIO }
+            if (isAudioSheetOpen && activeAudioTrack != null) {
                 com.example.ui.components.FullscreenAudioPlayerSheet(
                     track = activeAudioTrack,
-                    onDismiss = { showPlayerModalForTrack = null }
+                    onDismiss = { isAudioSheetOpen = false }
                 )
             }
         }

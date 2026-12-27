@@ -95,6 +95,7 @@ import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDarkSurface
 import com.example.ui.theme.ElegantDeepPlum
+import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantLavender
 import com.example.ui.theme.ElegantSuccess
 import com.example.ui.theme.ElegantTextMuted
@@ -121,7 +122,8 @@ fun FullscreenAudioPlayerSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val service = MediaPlaybackService.instance
+    val service by MediaPlaybackService.serviceInstance.collectAsStateWithLifecycle()
+    val playbackError by MediaPlaybackService.playbackError.collectAsStateWithLifecycle()
 
     val isPlaying by MediaPlaybackService.isPlayingState.collectAsStateWithLifecycle()
     val currentPositionMs by MediaPlaybackService.currentPositionMs.collectAsStateWithLifecycle()
@@ -397,6 +399,63 @@ fun FullscreenAudioPlayerSheet(
                         }
                         AnimatedAudioBars(isPlaying = isPlaying, barCount = 5, color = AccentCyan)
                     }
+
+                    val errorMessage = playbackError
+                    if (errorMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ElegantError.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, ElegantError.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    color = ElegantError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = ElegantLavender,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { service?.retryCurrentTrack() }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("আবার চেষ্টা", color = ElegantDeepPlum, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = ElegantDarkSurface,
+                                        border = BorderStroke(1.dp, ElegantDarkBorder),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { FileUtils.openFile(context, track.filePath, track.mediaType) }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("External Player", color = ElegantTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Buffered Seek Timeline
@@ -622,9 +681,10 @@ fun FullscreenAudioPlayerSheet(
         }
 
         // Studio Equalizer & +200% Boost
-        if (showEqualizerDialog && service != null) {
+        val activeService = service
+        if (showEqualizerDialog && activeService != null) {
             SoundEqualizerDialog(
-                audioEffects = service.audioEffectsController,
+                audioEffects = activeService.audioEffectsController,
                 onDismiss = { showEqualizerDialog = false }
             )
         }

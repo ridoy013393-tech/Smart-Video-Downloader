@@ -743,22 +743,43 @@ fun DownloaderScreen(
                             HistoryItemCard(
                                 entity = item,
                                 onPlay = { clickedItem ->
-                                    val localFile = File(clickedItem.filePath ?: "")
-                                    if (localFile.exists() && localFile.length() > 0) {
-                                        val track = com.example.media.MediaTrack(
-                                            id = "history_${clickedItem.id}",
-                                            title = clickedItem.title,
-                                            artist = "Smart Downloader",
-                                            album = if (clickedItem.mediaType == MediaType.AUDIO) "Audio Downloads" else "Video Downloads",
-                                            mediaUri = android.net.Uri.fromFile(localFile),
-                                            filePath = localFile.absolutePath,
-                                            durationMs = 0L,
-                                            mediaType = clickedItem.mediaType,
-                                            folderName = "Downloads",
-                                            sizeBytes = localFile.length(),
-                                            dateAdded = clickedItem.completedAt ?: localFile.lastModified()
-                                        )
-                                        MediaPlaybackService.startServiceAndPlay(context, track)
+                                    val path = clickedItem.filePath?.trim().orEmpty()
+                                    val isContentUri = path.startsWith("content://", ignoreCase = true)
+                                    val localFile = if (path.isNotBlank() && !isContentUri) File(path) else null
+                                    val canPlayLocally = isContentUri || (localFile != null && localFile.exists() && localFile.canRead() && localFile.length() > 0L)
+
+                                    if (canPlayLocally) {
+                                        val playlist = filteredCompleted
+                                            .filter { it.mediaType == clickedItem.mediaType && !it.filePath.isNullOrBlank() }
+                                            .mapNotNull { entity ->
+                                                val p = entity.filePath?.trim().orEmpty()
+                                                val uri = if (p.startsWith("content://", ignoreCase = true)) {
+                                                    android.net.Uri.parse(p)
+                                                } else {
+                                                    val f = File(p)
+                                                    if (!f.exists() || f.length() <= 0L) return@mapNotNull null
+                                                    android.net.Uri.fromFile(f)
+                                                }
+                                                com.example.media.MediaTrack(
+                                                    id = "history_${entity.id}",
+                                                    title = entity.title,
+                                                    artist = "Smart Downloader",
+                                                    album = if (entity.mediaType == MediaType.AUDIO) "Audio Downloads" else "Video Downloads",
+                                                    mediaUri = uri,
+                                                    filePath = p,
+                                                    durationMs = 0L,
+                                                    mediaType = entity.mediaType,
+                                                    folderName = "Downloads",
+                                                    sizeBytes = if (uri.scheme == "file") File(p).length() else entity.totalBytes,
+                                                    dateAdded = entity.completedAt ?: System.currentTimeMillis()
+                                                )
+                                            }
+                                        val targetTrack = playlist.find { it.id == "history_${clickedItem.id}" }
+                                        if (targetTrack != null) {
+                                            MediaPlaybackService.startServiceAndPlay(context, targetTrack, playlist)
+                                        } else {
+                                            viewModel.playMediaFile(context, clickedItem)
+                                        }
                                     } else {
                                         viewModel.playMediaFile(context, clickedItem)
                                     }
