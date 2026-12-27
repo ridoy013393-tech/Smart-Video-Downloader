@@ -73,8 +73,9 @@ class DownloadActionReceiver : BroadcastReceiver() {
             NotificationHelper.ACTION_OPEN -> {
                 val filePath = intent.getStringExtra(NotificationHelper.EXTRA_FILE_PATH)
                 val mimeType = intent.getStringExtra(NotificationHelper.EXTRA_MIME_TYPE) ?: "video/*"
+                val title = intent.getStringExtra(NotificationHelper.EXTRA_TITLE) ?: "Downloaded Media"
                 if (!filePath.isNullOrBlank()) {
-                    openMediaFile(context, filePath, mimeType)
+                    openMediaFileInApp(context, filePath, mimeType, title)
                 }
             }
 
@@ -89,63 +90,61 @@ class DownloadActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun openMediaFile(context: Context, filePath: String, mimeType: String) {
-        val file = File(filePath)
-        if (!file.exists() || file.length() <= 0) {
-            Toast.makeText(context, "ফাইলটি খুঁজে পাওয়া যায়নি।", Toast.LENGTH_SHORT).show()
-            // Launch main app
-            val appIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            context.startActivity(appIntent)
-            return
+    private fun openMediaFileInApp(context: Context, filePath: String, mimeType: String, title: String) {
+        val mediaType = if (mimeType.startsWith("audio/", ignoreCase = true)) {
+            com.example.data.model.MediaType.AUDIO
+        } else {
+            com.example.data.model.MediaType.VIDEO
         }
-
+        val resolvedUri = com.example.util.MediaStoreHelper.resolvePlayableUri(context, filePath, mediaType)
+        if (resolvedUri == null) {
+            Toast.makeText(context, "ফাইলটি খুঁজে পাওয়া যায়নি।", Toast.LENGTH_SHORT).show()
+        }
+        val appIntent = Intent(context, MainActivity::class.java).apply {
+            action = NotificationHelper.ACTION_OPEN
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(NotificationHelper.EXTRA_PLAY_FILE_PATH, filePath)
+            putExtra(NotificationHelper.EXTRA_PLAY_TITLE, title)
+            putExtra(NotificationHelper.EXTRA_PLAY_MEDIA_TYPE, mediaType.name)
+        }
         try {
-            val contentUri: Uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, mimeType)
-                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-
-            val chooser = Intent.createChooser(viewIntent, "Open with").apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(chooser)
+            context.startActivity(appIntent)
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(context, "প্লেয়ার খুলতে সমস্যা হয়েছে।", Toast.LENGTH_SHORT).show()
-            val appIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            try {
-                context.startActivity(appIntent)
-            } catch (_: Exception) {}
         }
     }
 
     private fun shareMediaFile(context: Context, filePath: String, mimeType: String, title: String) {
-        val file = File(filePath)
-        if (!file.exists() || file.length() <= 0) {
+        val mediaType = if (mimeType.startsWith("audio/", ignoreCase = true)) {
+            com.example.data.model.MediaType.AUDIO
+        } else {
+            com.example.data.model.MediaType.VIDEO
+        }
+        val shareUri: Uri? = if (filePath.startsWith("content://", ignoreCase = true)) {
+            Uri.parse(filePath)
+        } else {
+            val file = File(filePath)
+            if (file.exists() && file.length() > 0L) {
+                try {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (_: Exception) {
+                    com.example.util.MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+                }
+            } else {
+                com.example.util.MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+            }
+        }
+
+        if (shareUri == null) {
             Toast.makeText(context, "ফাইলটি খুঁজে পাওয়া যায়নি।", Toast.LENGTH_SHORT).show()
             return
         }
 
         try {
-            val contentUri: Uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
-                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_STREAM, shareUri)
                 putExtra(Intent.EXTRA_SUBJECT, title)
                 flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
             }

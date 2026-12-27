@@ -155,25 +155,35 @@ object FileUtils {
     }
 
     /**
-     * Opens downloaded file with system player
+     * Opens downloaded file with an external player (supports file paths & content:// URIs)
      */
     fun openFile(context: Context, filePath: String?, mediaType: MediaType) {
-        if (filePath == null) {
+        if (filePath.isNullOrBlank()) {
             Toast.makeText(context, "File path not available", Toast.LENGTH_SHORT).show()
             return
         }
-        val file = File(filePath)
-        if (!file.exists()) {
+
+        val uri: Uri? = if (filePath.startsWith("content://", ignoreCase = true)) {
+            Uri.parse(filePath)
+        } else {
+            val file = File(filePath)
+            if (file.exists() && file.length() > 0L) {
+                try {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (_: Exception) {
+                    MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+                }
+            } else {
+                MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+            }
+        }
+
+        if (uri == null) {
             Toast.makeText(context, "File not found on device storage", Toast.LENGTH_SHORT).show()
             return
         }
 
         try {
-            val uri: Uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
             val mimeType = when (mediaType) {
                 MediaType.VIDEO -> "video/*"
                 MediaType.AUDIO -> "audio/*"
@@ -191,25 +201,35 @@ object FileUtils {
     }
 
     /**
-     * Shares downloaded file via Android Share Sheet (WhatsApp, Messenger, Telegram, etc.)
+     * Shares downloaded file via Android Share Sheet (supports file paths & content:// URIs)
      */
     fun shareFile(context: Context, filePath: String?, title: String, mediaType: MediaType) {
-        if (filePath == null) {
+        if (filePath.isNullOrBlank()) {
             Toast.makeText(context, "File path not available", Toast.LENGTH_SHORT).show()
             return
         }
-        val file = File(filePath)
-        if (!file.exists()) {
+
+        val uri: Uri? = if (filePath.startsWith("content://", ignoreCase = true)) {
+            Uri.parse(filePath)
+        } else {
+            val file = File(filePath)
+            if (file.exists() && file.length() > 0L) {
+                try {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                } catch (_: Exception) {
+                    MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+                }
+            } else {
+                MediaStoreHelper.lookupMediaStoreUri(context, filePath, mediaType)
+            }
+        }
+
+        if (uri == null) {
             Toast.makeText(context, "File not found to share", Toast.LENGTH_SHORT).show()
             return
         }
 
         try {
-            val uri: Uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
             val mimeType = when (mediaType) {
                 MediaType.VIDEO -> "video/*"
                 MediaType.AUDIO -> "audio/*"
@@ -222,7 +242,7 @@ object FileUtils {
                 putExtra(Intent.EXTRA_TEXT, "Shared from Smart Video Downloader: $title")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(shareIntent, "Share video via").apply {
+            val chooser = Intent.createChooser(shareIntent, "Share via").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)

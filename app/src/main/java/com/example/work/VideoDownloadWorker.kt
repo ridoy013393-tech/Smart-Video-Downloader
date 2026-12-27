@@ -126,7 +126,7 @@ class VideoDownloadWorker(
                 requestBuilder.header("Range", "bytes=$currentDownloaded-")
             }
 
-            val publicPath: String = okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+            okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                 val code = response.code
                 if (!response.isSuccessful && code != 206) {
                     if (code == 416 && currentDownloaded > 0 && targetFile.exists()) {
@@ -250,21 +250,43 @@ class VideoDownloadWorker(
                         }
                     }
                 }
+            }
 
-                // Finalize & save to MediaStore
-                val registration = MediaStoreHelper.saveAndRegisterMedia(
-                    context = context,
-                    tempFile = targetFile,
-                    title = entity.title,
-                    mediaType = entity.mediaType,
-                    extension = entity.format
-                )
+            // Validate downloaded media before marking complete (catches HTML error pages & empty/corrupt files)
+            val validation = com.example.util.MediaValidator.validateMediaFile(
+                file = targetFile,
+                expectedType = entity.mediaType,
+                requireAudio = false
+            )
+            if (!validation.isValid) {
+                if (targetFile.exists()) targetFile.delete()
+                val errMsg = validation.errorMessage ?: "ডাউনলোড করা ফাইলটি সঠিক ভিডিও/অডিও নয়।"
+                downloadDao.updateStatus(downloadId, DownloadStatus.FAILED, errMsg)
+                notificationHelper.showFailedNotification(downloadId, title, errMsg)
+                return@withContext Result.failure(workDataOf(KEY_ERROR_MESSAGE to errMsg))
+            }
 
-                if (registration.success && registration.publicFilePath.isNotBlank()) {
+            // Finalize & save to MediaStore (after HTTP stream is closed)
+            val registration = MediaStoreHelper.saveAndRegisterMedia(
+                context = context,
+                tempFile = targetFile,
+                title = entity.title,
+                mediaType = entity.mediaType,
+                extension = entity.format
+            )
+
+            val publicPath = if (registration.success && registration.publicFilePath.isNotBlank()) {
+                if (registration.publicFilePath != targetFile.absolutePath && targetFile.exists()) {
+                    try { targetFile.delete() } catch (_: Exception) {}
+                }
+                val pubFile = File(registration.publicFilePath)
+                if (pubFile.exists() && pubFile.canRead() && pubFile.length() > 0L) {
                     registration.publicFilePath
                 } else {
-                    targetFile.absolutePath
+                    registration.mediaStoreUri?.toString() ?: registration.publicFilePath
                 }
+            } else {
+                targetFile.absolutePath
             }
 
             val completedEntity = entity.copy(
@@ -273,6 +295,7 @@ class VideoDownloadWorker(
                 downloadedBytes = currentDownloaded,
                 totalBytes = if (totalBytes > 0) totalBytes else currentDownloaded,
                 status = DownloadStatus.COMPLETED,
+                hasAudioTrack = validation.hasAudioTrack,
                 completedAt = System.currentTimeMillis(),
                 errorMessage = null
             )
@@ -282,7 +305,7 @@ class VideoDownloadWorker(
                 downloadId = downloadId,
                 title = title,
                 filePath = publicPath,
-                mimeType = if (entity.mediaType == MediaType.AUDIO) "audio/*" else "video/*"
+                mimeType = registration.mimeType
             )
 
             return@withContext Result.success(

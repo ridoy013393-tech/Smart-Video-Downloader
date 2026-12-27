@@ -286,7 +286,11 @@ class NotificationHelper(private val context: Context) {
         // 1. Immediately remove the ongoing "Downloading..." notification
         cancelNotification(downloadId)
 
-        val contentIntent = createContentPendingIntent(downloadId)
+        val contentIntent = if (!filePath.isNullOrBlank()) {
+            createPlayInAppPendingIntent(downloadId, filePath, title, mimeType)
+        } else {
+            createContentPendingIntent(downloadId)
+        }
 
         val builder = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -307,7 +311,7 @@ class NotificationHelper(private val context: Context) {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
 
         if (!filePath.isNullOrBlank()) {
-            val openAction = createOpenAction(filePath, mimeType)
+            val openAction = createOpenAction(downloadId, filePath, mimeType, title)
             val shareAction = createShareAction(filePath, mimeType, title)
             builder.addAction(openAction)
             builder.addAction(shareAction)
@@ -797,21 +801,38 @@ class NotificationHelper(private val context: Context) {
         ).build()
     }
 
-    private fun createOpenAction(filePath: String, mimeType: String): NotificationCompat.Action {
-        val intent = Intent(context, DownloadActionReceiver::class.java).apply {
+    private fun createPlayInAppPendingIntent(
+        downloadId: Long,
+        filePath: String,
+        title: String,
+        mimeType: String
+    ): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN
-            putExtra(EXTRA_FILE_PATH, filePath)
-            putExtra(EXTRA_MIME_TYPE, mimeType)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(EXTRA_PLAY_FILE_PATH, filePath)
+            putExtra(EXTRA_PLAY_TITLE, title)
+            putExtra(EXTRA_PLAY_MEDIA_TYPE, if (mimeType.startsWith("audio/", ignoreCase = true)) "AUDIO" else "VIDEO")
+            putExtra(EXTRA_DOWNLOAD_ID, downloadId)
         }
-        val pendingIntent = PendingIntent.getBroadcast(
+        return PendingIntent.getActivity(
             context,
-            filePath.hashCode(),
+            getCompletedNotificationId(downloadId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    private fun createOpenAction(
+        downloadId: Long,
+        filePath: String,
+        mimeType: String,
+        title: String
+    ): NotificationCompat.Action {
+        val pendingIntent = createPlayInAppPendingIntent(downloadId, filePath, title, mimeType)
         return NotificationCompat.Action.Builder(
-            android.R.drawable.ic_menu_view,
-            "OPEN",
+            android.R.drawable.ic_media_play,
+            "PLAY",
             pendingIntent
         ).build()
     }
@@ -884,5 +905,8 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_FILE_PATH = "extra_file_path"
         const val EXTRA_MIME_TYPE = "extra_mime_type"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_PLAY_FILE_PATH = "extra_play_file_path"
+        const val EXTRA_PLAY_TITLE = "extra_play_title"
+        const val EXTRA_PLAY_MEDIA_TYPE = "extra_play_media_type"
     }
 }

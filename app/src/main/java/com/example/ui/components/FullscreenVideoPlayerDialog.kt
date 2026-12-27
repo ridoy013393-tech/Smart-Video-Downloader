@@ -783,7 +783,7 @@ fun FullscreenVideoPlayerDialog(
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        FileUtils.openFile(context, track.filePath, MediaType.VIDEO)
+                                        FileUtils.openFile(context, track.filePath ?: track.mediaUri.toString(), MediaType.VIDEO)
                                     }
                             ) {
                                 Box(

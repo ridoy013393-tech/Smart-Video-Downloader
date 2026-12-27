@@ -258,6 +258,10 @@ object MediaMuxerHelper {
             // 3. Codec & Container Compatibility Evaluation
             val compatibility = evaluateCodecCompatibility(videoMime, audioMime)
             logStdout("Codec Evaluation Result: Compatible=${compatibility.isCompatible}, Notes='${compatibility.diagnosticNotes}'")
+            if (!compatibility.isCompatible) {
+                logStderr("WARN: Codecs ($videoMime + $audioMime) are incompatible for container muxing. Falling back to raw video stream to avoid corrupt output.")
+                return copyFileSafely(videoFile, outputFile)
+            }
 
             videoExtractor.selectTrack(videoTrackIndex)
             audioExtractor.selectTrack(audioTrackIndex)
@@ -402,15 +406,19 @@ object MediaMuxerHelper {
             logStdout("Muxing loop completed. Total video frames written: $videoSamplesWritten, Total audio frames written: $audioSamplesWritten")
             onProgress?.invoke(1.0f)
 
+            var stopSucceeded = false
             try {
                 mediaMuxer.stop()
+                stopSucceeded = true
                 logStdout("MediaMuxer stopped cleanly and MOOV atom written.")
             } catch (e: Exception) {
                 logStderr("ERROR during mediaMuxer.stop(): ${e.localizedMessage}")
             }
 
-            // Replace output file atomically
-            if (tempOutputFile.exists() && tempOutputFile.length() > 0) {
+            // Replace output file atomically ONLY if muxer finalized cleanly (valid MOOV atom)
+            if (stopSucceeded && tempOutputFile.exists() && tempOutputFile.length() > 0 &&
+                videoSamplesWritten > 0 && audioSamplesWritten > 0
+            ) {
                 logStdout("Muxed file generated successfully (${tempOutputFile.length()} bytes). Moving to destination...")
                 val replaced = replaceOutputFile(tempOutputFile, outputFile)
                 if (replaced) {
@@ -419,7 +427,7 @@ object MediaMuxerHelper {
                 }
             }
 
-            logStderr("WARN: Muxed temp output was empty or move failed. Falling back to raw video file.")
+            logStderr("WARN: Muxed temp output was incomplete or muxer stop failed. Falling back to raw video file.")
             return copyFileSafely(videoFile, outputFile)
 
         } catch (e: Exception) {

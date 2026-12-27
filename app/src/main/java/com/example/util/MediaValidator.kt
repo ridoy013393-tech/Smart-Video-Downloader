@@ -59,6 +59,24 @@ object MediaValidator {
         }
     }
 
+    private fun looksLikeErrorPayload(file: File): Boolean {
+        return try {
+            if (!file.exists() || file.length() <= 0L || file.length() > 2 * 1024 * 1024L) return false
+            val headBytes = ByteArray(256.coerceAtMost(file.length().toInt()))
+            FileInputStream(file).use { it.read(headBytes) }
+            val head = String(headBytes, Charsets.UTF_8).trimStart().lowercase()
+            head.startsWith("<!doctype html") ||
+                head.startsWith("<html") ||
+                head.startsWith("<?xml") ||
+                head.startsWith("<head") ||
+                head.startsWith("{\"error") ||
+                head.startsWith("{\"message") ||
+                head.startsWith("{\"status\":\"error")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun validateMediaFile(
         file: File,
         expectedType: MediaType,
@@ -66,10 +84,23 @@ object MediaValidator {
     ): MediaValidationResult {
         if (!file.exists() || file.length() < 32L) {
             return MediaValidationResult(
-                isValid = file.exists() && file.length() > 0,
-                hasVideoTrack = expectedType == MediaType.VIDEO && file.exists() && file.length() > 0,
-                hasAudioTrack = expectedType == MediaType.AUDIO && file.exists() && file.length() > 0,
-                errorMessage = if (!file.exists() || file.length() == 0L) "File does not exist or is empty (0 bytes)." else null
+                isValid = false,
+                hasVideoTrack = false,
+                hasAudioTrack = false,
+                errorMessage = if (!file.exists() || file.length() == 0L) {
+                    "File does not exist or is empty (0 bytes)."
+                } else {
+                    "Downloaded file is too small to be valid media (${file.length()} bytes)."
+                }
+            )
+        }
+
+        if (looksLikeErrorPayload(file)) {
+            return MediaValidationResult(
+                isValid = false,
+                hasVideoTrack = false,
+                hasAudioTrack = false,
+                errorMessage = "Server returned an error webpage instead of a media file."
             )
         }
 
@@ -149,27 +180,31 @@ object MediaValidator {
         // Validation evaluation based on expected media type
         return when (expectedType) {
             MediaType.VIDEO -> {
+                val valid = hasVideo || hasAudio || file.length() > 64 * 1024L
                 MediaValidationResult(
-                    isValid = file.exists() && file.length() > 0,
-                    hasVideoTrack = hasVideo || (file.exists() && file.length() > 0),
+                    isValid = valid,
+                    hasVideoTrack = hasVideo,
                     hasAudioTrack = hasAudio,
                     durationMs = durationMs,
                     videoMime = videoMime,
-                    audioMime = audioMime
+                    audioMime = audioMime,
+                    errorMessage = if (!valid) "No readable video stream found in file." else null
                 )
             }
             MediaType.AUDIO -> {
+                val valid = hasAudio || file.length() > 16 * 1024L
                 MediaValidationResult(
-                    isValid = file.exists() && file.length() > 0,
+                    isValid = valid,
                     hasVideoTrack = hasVideo,
-                    hasAudioTrack = hasAudio || (file.exists() && file.length() > 0),
+                    hasAudioTrack = hasAudio,
                     durationMs = durationMs,
-                    audioMime = audioMime
+                    audioMime = audioMime,
+                    errorMessage = if (!valid) "No readable audio stream found in file." else null
                 )
             }
             MediaType.OTHER -> {
                 MediaValidationResult(
-                    isValid = file.exists() && file.length() > 0,
+                    isValid = file.exists() && file.length() > 0L,
                     hasVideoTrack = hasVideo,
                     hasAudioTrack = hasAudio,
                     durationMs = durationMs

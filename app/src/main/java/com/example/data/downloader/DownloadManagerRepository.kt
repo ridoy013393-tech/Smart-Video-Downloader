@@ -1102,12 +1102,21 @@ class DownloadManagerRepository(
             return
         }
 
-        // Validate media file track integrity
+        // Validate media file track integrity (rejects HTML error pages / corrupt tiny files)
         val validation = MediaValidator.validateMediaFile(
             file = workingFile,
             expectedType = entity.mediaType,
             requireAudio = false
         )
+        if (!validation.isValid) {
+            try { workingFile.delete() } catch (_: Exception) {}
+            updateDownloadFailed(
+                downloadId,
+                entity.title,
+                validation.errorMessage ?: "ডাউনলোড করা ফাইলটি সঠিক ভিডিও/অডিও নয়। পুনরায় চেষ্টা করুন।"
+            )
+            return
+        }
 
         // Save and Register file into Android MediaStore (Movies/SmartDownloader or Music/SmartDownloader)
         val registration = MediaStoreHelper.saveAndRegisterMedia(
@@ -1118,7 +1127,7 @@ class DownloadManagerRepository(
             extension = effectiveFormat
         )
 
-        val finalPath = if (registration.success && registration.publicFilePath.isNotBlank()) {
+        val scanPath = if (registration.success && registration.publicFilePath.isNotBlank()) {
             // If workingFile was in temp cache and exported to public storage, cleanup working copy if distinct
             if (registration.publicFilePath != workingFile.absolutePath && workingFile.exists()) {
                 try { workingFile.delete() } catch (ignored: Exception) {}
@@ -1126,6 +1135,12 @@ class DownloadManagerRepository(
             registration.publicFilePath
         } else {
             workingFile.absolutePath
+        }
+
+        val finalPath = if (registration.success && !File(scanPath).canRead() && registration.mediaStoreUri != null) {
+            registration.mediaStoreUri.toString()
+        } else {
+            scanPath
         }
 
         val completedEntity = entity.copy(
@@ -1145,7 +1160,7 @@ class DownloadManagerRepository(
 
         // Explicitly trigger MediaScanner on public path
         val mime = registration.mimeType
-        MediaStoreHelper.triggerMediaScan(context, finalPath, mime)
+        MediaStoreHelper.triggerMediaScan(context, scanPath, mime)
 
         updateLiveProgress(
             DownloadProgressInfo(

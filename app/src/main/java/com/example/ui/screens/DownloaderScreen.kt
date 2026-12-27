@@ -744,22 +744,22 @@ fun DownloaderScreen(
                                 entity = item,
                                 onPlay = { clickedItem ->
                                     val path = clickedItem.filePath?.trim().orEmpty()
-                                    val isContentUri = path.startsWith("content://", ignoreCase = true)
-                                    val localFile = if (path.isNotBlank() && !isContentUri) File(path) else null
-                                    val canPlayLocally = isContentUri || (localFile != null && localFile.exists() && localFile.canRead() && localFile.length() > 0L)
+                                    val resolvedClickedUri = com.example.util.MediaStoreHelper.resolvePlayableUri(
+                                        context = context,
+                                        filePathOrUri = path,
+                                        mediaType = clickedItem.mediaType
+                                    )
 
-                                    if (canPlayLocally) {
+                                    if (resolvedClickedUri != null) {
                                         val playlist = filteredCompleted
                                             .filter { it.mediaType == clickedItem.mediaType && !it.filePath.isNullOrBlank() }
                                             .mapNotNull { entity ->
                                                 val p = entity.filePath?.trim().orEmpty()
-                                                val uri = if (p.startsWith("content://", ignoreCase = true)) {
-                                                    android.net.Uri.parse(p)
-                                                } else {
-                                                    val f = File(p)
-                                                    if (!f.exists() || f.length() <= 0L) return@mapNotNull null
-                                                    android.net.Uri.fromFile(f)
-                                                }
+                                                val uri = com.example.util.MediaStoreHelper.resolvePlayableUri(
+                                                    context = context,
+                                                    filePathOrUri = p,
+                                                    mediaType = entity.mediaType
+                                                ) ?: return@mapNotNull null
                                                 com.example.media.MediaTrack(
                                                     id = "history_${entity.id}",
                                                     title = entity.title,
@@ -775,13 +775,30 @@ fun DownloaderScreen(
                                                 )
                                             }
                                         val targetTrack = playlist.find { it.id == "history_${clickedItem.id}" }
-                                        if (targetTrack != null) {
-                                            MediaPlaybackService.startServiceAndPlay(context, targetTrack, playlist)
-                                        } else {
-                                            viewModel.playMediaFile(context, clickedItem)
-                                        }
+                                            ?: com.example.media.MediaTrack(
+                                                id = "history_${clickedItem.id}",
+                                                title = clickedItem.title,
+                                                artist = "Smart Downloader",
+                                                album = if (clickedItem.mediaType == MediaType.AUDIO) "Audio Downloads" else "Video Downloads",
+                                                mediaUri = resolvedClickedUri,
+                                                filePath = path,
+                                                durationMs = 0L,
+                                                mediaType = clickedItem.mediaType,
+                                                folderName = "Downloads",
+                                                sizeBytes = clickedItem.totalBytes,
+                                                dateAdded = clickedItem.completedAt ?: System.currentTimeMillis()
+                                            )
+                                        MediaPlaybackService.startServiceAndPlay(
+                                            context,
+                                            targetTrack,
+                                            playlist.ifEmpty { listOf(targetTrack) }
+                                        )
                                     } else {
-                                        viewModel.playMediaFile(context, clickedItem)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "ফাইলটি ফোনে খুঁজে পাওয়া যায়নি। দয়া করে আবার ডাউনলোড করুন।",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 },
                                 onShare = { viewModel.shareMediaFile(context, it) },

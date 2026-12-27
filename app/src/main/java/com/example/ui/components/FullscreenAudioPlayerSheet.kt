@@ -443,7 +443,7 @@ fun FullscreenAudioPlayerSheet(
                                         modifier = Modifier
                                             .height(48.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable { FileUtils.openFile(context, track.filePath, track.mediaType) }
+                                            .clickable { FileUtils.openFile(context, track.filePath ?: track.mediaUri.toString(), track.mediaType) }
                                     ) {
                                         Box(
                                             modifier = Modifier.padding(horizontal = 14.dp),

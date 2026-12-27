@@ -35,6 +35,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -99,7 +101,8 @@ class MediaPlaybackService : MediaSessionService() {
     val audioEffectsController = AudioEffectsController()
 
     private var currentArtworkBitmap: Bitmap? = null
-    private var triedFallbackForTrackId: String? = null
+    private var triedFallbackUrisForCurrentTrack = mutableSetOf<String>()
+    private var lastFallbackTrackId: String? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private val screenStateReceiver = object : BroadcastReceiver() {
@@ -156,7 +159,11 @@ class MediaPlaybackService : MediaSessionService() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
             .setEnableDecoderFallback(true)
 
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this, extractorsFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -388,86 +395,69 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     /**
-     * Resolves the most reliable playable URI for a MediaTrack on the current Android OS.
-     * - For readable local files, uses file:// (fastest random-access seeking in ExoPlayer).
-     * - Otherwise prefers content:// URI directly from MediaStore/SAF.
+     * Builds an ordered list of distinct candidate URIs for a track so playback
+     * automatically succeeds across Android 7–15 Scoped Storage rules.
      */
+    private fun collectCandidateUris(track: MediaTrack): List<Uri> {
+        val candidates = LinkedHashMap<String, Uri>()
+        fun add(uri: Uri?) {
+            if (uri != null) {
+                val key = uri.toString()
+                if (key.isNotBlank() && !candidates.containsKey(key)) {
+                    candidates[key] = uri
+                }
+            }
+        }
+
+        val path = track.filePath?.trim().orEmpty()
+        if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
+            add(Uri.parse(path))
+            return candidates.values.toList()
+        }
+
+        if (track.mediaUri.scheme.equals("content", ignoreCase = true)) {
+            add(track.mediaUri)
+        }
+        if (path.startsWith("content://", ignoreCase = true)) {
+            add(Uri.parse(path))
+        }
+
+        if (path.isNotBlank() && !path.startsWith("content://", ignoreCase = true)) {
+            val file = File(path)
+            if (file.exists() && file.canRead() && file.length() > 0L) {
+                add(Uri.fromFile(file))
+            }
+            add(com.example.util.MediaStoreHelper.lookupMediaStoreUri(this, path, track.mediaType))
+            if (file.exists() && file.length() > 0L) {
+                try {
+                    add(FileProvider.getUriForFile(this, "$packageName.fileprovider", file))
+                } catch (_: Exception) {}
+                add(Uri.fromFile(file))
+            }
+        }
+
+        add(track.mediaUri)
+        return candidates.values.toList()
+    }
+
     private fun resolveBestUri(track: MediaTrack): Uri {
-        val path = track.filePath
-        if (!path.isNullOrBlank()) {
-            if (path.startsWith("content://", ignoreCase = true) || path.startsWith("http", ignoreCase = true)) {
-                return Uri.parse(path)
-            }
-            val file = File(path)
-            if (file.exists() && file.canRead() && file.length() > 0L) {
-                return Uri.fromFile(file)
-            }
-        }
-        return track.mediaUri
+        val path = track.filePath?.trim()
+        val resolved = com.example.util.MediaStoreHelper.resolvePlayableUri(
+            context = this,
+            filePathOrUri = path,
+            mediaType = track.mediaType
+        )
+        return resolved ?: collectCandidateUris(track).firstOrNull() ?: track.mediaUri
     }
 
-    /**
-     * Builds an alternate URI (MediaStore content://, FileProvider, or file://) to automatically
-     * recover if the primary URI fails with a permissions or datasource exception.
-     */
-    private fun findFallbackUri(track: MediaTrack, failedUri: Uri): Uri? {
-        val path = track.filePath
-        // 1. If we failed on file://, try the original MediaStore content:// URI or look it up
-        if (failedUri.scheme.equals("file", ignoreCase = true)) {
-            if (track.mediaUri.scheme.equals("content", ignoreCase = true)) {
-                return track.mediaUri
-            }
-            if (!path.isNullOrBlank()) {
-                val mediaStoreUri = lookupMediaStoreUri(path, track.mediaType)
-                if (mediaStoreUri != null) return mediaStoreUri
-
-                val file = File(path)
-                if (file.exists() && file.length() > 0L) {
-                    return try {
-                        FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }
+    private fun findNextFallbackUri(track: MediaTrack, failedUri: Uri): Uri? {
+        if (lastFallbackTrackId != track.id) {
+            lastFallbackTrackId = track.id
+            triedFallbackUrisForCurrentTrack.clear()
         }
-
-        // 2. If we failed on content://, try direct File URI if readable
-        if (failedUri.scheme.equals("content", ignoreCase = true) && !path.isNullOrBlank()) {
-            val file = File(path)
-            if (file.exists() && file.canRead() && file.length() > 0L) {
-                return Uri.fromFile(file)
-            }
-        }
-
-        return null
-    }
-
-    private fun lookupMediaStoreUri(filePath: String, mediaType: MediaType): Uri? {
-        return try {
-            val collection = when (mediaType) {
-                MediaType.AUDIO -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                } else {
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-                }
-                else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                } else {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                }
-            }
-            val projection = arrayOf(MediaStore.MediaColumns._ID)
-            val selection = "${MediaStore.MediaColumns.DATA} = ?"
-            contentResolver.query(collection, projection, selection, arrayOf(filePath), null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val id = cursor.getLong(0)
-                    ContentUris.withAppendedId(collection, id)
-                } else null
-            }
-        } catch (_: Exception) {
-            null
-        }
+        triedFallbackUrisForCurrentTrack.add(failedUri.toString())
+        val candidates = collectCandidateUris(track)
+        return candidates.firstOrNull { !triedFallbackUrisForCurrentTrack.contains(it.toString()) }
     }
 
     private fun guessMimeType(track: MediaTrack, uri: Uri): String? {
@@ -483,7 +473,6 @@ class MediaPlaybackService : MediaSessionService() {
             "mkv" -> MimeTypes.VIDEO_MATROSKA
             "webm" -> MimeTypes.VIDEO_WEBM
             "3gp", "3gpp" -> MimeTypes.VIDEO_H263
-            "mov" -> "video/quicktime"
             "ts" -> MimeTypes.VIDEO_MP2T
             "mp3" -> MimeTypes.AUDIO_MPEG
             "m4a", "mp4a" -> MimeTypes.AUDIO_MP4
@@ -507,9 +496,11 @@ class MediaPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun buildMediaItem(track: MediaTrack, overrideUri: Uri? = null): MediaItem {
+    private fun buildMediaItem(track: MediaTrack, overrideUri: Uri? = null, forceMimeHint: Boolean = false): MediaItem {
         val resolvedUri = overrideUri ?: resolveBestUri(track)
-        val mime = guessMimeType(track, resolvedUri)
+        val isLocal = resolvedUri.scheme.equals("file", ignoreCase = true) ||
+            resolvedUri.scheme.equals("content", ignoreCase = true)
+        val mime = if (forceMimeHint || !isLocal) guessMimeType(track, resolvedUri) else null
         val metadata = androidx.media3.common.MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -521,6 +512,9 @@ class MediaPlaybackService : MediaSessionService() {
             .setMediaId(track.id)
             .setUri(resolvedUri)
             .apply {
+                // Only set MIME type explicitly for remote streams or secondary retry hints.
+                // Leaving MIME null for local files lets ExoPlayer's DefaultExtractorsFactory
+                // sniff the true container header (fixes mismatched extensions like WebM/MKV saved as .mp4).
                 if (!mime.isNullOrBlank()) {
                     setMimeType(mime)
                 }
@@ -536,7 +530,8 @@ class MediaPlaybackService : MediaSessionService() {
             return
         }
 
-        triedFallbackForTrackId = null
+        lastFallbackTrackId = track.id
+        triedFallbackUrisForCurrentTrack.clear()
         _playbackError.value = null
         _playlistState.value = playlist
         _currentTrack.value = track
@@ -1059,14 +1054,13 @@ class MediaPlaybackService : MediaSessionService() {
 
             Log.e(TAG, "ExoPlayer error (${error.errorCodeName}) for ${track?.title} uri=$failedUri", error)
 
-            // One-shot automatic URI fallback recovery (file:// <-> MediaStore content:// <-> FileProvider)
-            if (player != null && track != null && failedUri != null && triedFallbackForTrackId != track.id) {
-                val fallbackUri = findFallbackUri(track, failedUri)
+            // Automatic multi-candidate URI fallback recovery (content:// <-> file:// <-> MediaStore <-> FileProvider)
+            if (player != null && track != null && failedUri != null) {
+                val fallbackUri = findNextFallbackUri(track, failedUri)
                 if (fallbackUri != null && fallbackUri != failedUri) {
-                    triedFallbackForTrackId = track.id
                     Log.i(TAG, "Retrying playback with fallback URI: $fallbackUri")
                     try {
-                        val fallbackItem = buildMediaItem(track, overrideUri = fallbackUri)
+                        val fallbackItem = buildMediaItem(track, overrideUri = fallbackUri, forceMimeHint = false)
                         val idx = player.currentMediaItemIndex
                         if (idx in 0 until player.mediaItemCount) {
                             player.replaceMediaItem(idx, fallbackItem)
@@ -1079,7 +1073,7 @@ class MediaPlaybackService : MediaSessionService() {
                         player.play()
                         return
                     } catch (e: Exception) {
-                        Log.e(TAG, "Fallback playback attempt failed", e)
+                        Log.e(TAG, "Fallback playback attempt failed for $fallbackUri", e)
                     }
                 }
             }
@@ -1088,15 +1082,15 @@ class MediaPlaybackService : MediaSessionService() {
             _isPlayingState.value = false
             _playbackError.value = when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
-                    "ফাইলটি ফোনে খুঁজে পাওয়া যায়নি।"
+                    "ফাইলটি ফোনে খুঁজে পাওয়া যায়নি। ফাইলটি ডিলিট বা সরানো হয়ে থাকতে পারে।"
                 PlaybackException.ERROR_CODE_IO_NO_PERMISSION ->
-                    "ফাইলটি চালানোর পারমিশন নেই। অনুগ্রহ করে স্টোরেজ পারমিশন দিন।"
+                    "ফাইলটি চালানোর পারমিশন নেই। অনুগ্রহ করে স্টোরেজ/মিডিয়া পারমিশন দিন।"
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
-                    "এই ফরম্যাট বা কোডেক এই প্লেয়ারে সাপোর্ট করছে না। External Player দিয়ে চালিয়ে দেখুন।"
+                    "এই ভিডিওর কোডেক/ফরম্যাট ফোনের হার্ডওয়্যার ডিকোডারে সাপোর্ট করছে না (${error.errorCodeName})।"
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
-                    "ফাইলটি অসম্পূর্ণ বা নষ্ট (corrupted)। আবার ডাউনলোড করুন।"
+                    "ভিডিও ফাইলটি অসম্পূর্ণ বা নষ্ট (corrupted)। অনুগ্রহ করে পুনরায় ডাউনলোড করুন।"
                 else ->
                     "প্লে করা যাচ্ছে না: ${error.localizedMessage ?: error.errorCodeName}"
             }

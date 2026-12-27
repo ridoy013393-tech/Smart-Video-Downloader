@@ -197,6 +197,35 @@ class MainActivity : ComponentActivity() {
                     viewModel.handleIncomingSharedUrls(stringList, autoAnalyze = true)
                 }
             }
+            com.example.data.downloader.NotificationHelper.ACTION_OPEN -> {
+                val playPath = intent.getStringExtra(com.example.data.downloader.NotificationHelper.EXTRA_PLAY_FILE_PATH)
+                if (!playPath.isNullOrBlank()) {
+                    val playTitle = intent.getStringExtra(com.example.data.downloader.NotificationHelper.EXTRA_PLAY_TITLE)
+                        ?.takeIf { it.isNotBlank() } ?: java.io.File(playPath).nameWithoutExtension.ifBlank { "Downloaded Media" }
+                    val mediaTypeName = intent.getStringExtra(com.example.data.downloader.NotificationHelper.EXTRA_PLAY_MEDIA_TYPE)
+                    val mediaType = if (mediaTypeName.equals("AUDIO", ignoreCase = true)) {
+                        com.example.data.model.MediaType.AUDIO
+                    } else {
+                        com.example.data.model.MediaType.VIDEO
+                    }
+                    val resolvedUri = com.example.util.MediaStoreHelper.resolvePlayableUri(this, playPath, mediaType)
+                        ?: android.net.Uri.parse(playPath)
+                    val track = com.example.media.MediaTrack(
+                        id = "notif_${playPath.hashCode()}",
+                        title = playTitle,
+                        artist = "Smart Downloader",
+                        album = if (mediaType == com.example.data.model.MediaType.AUDIO) "Audio Downloads" else "Video Downloads",
+                        mediaUri = resolvedUri,
+                        filePath = playPath,
+                        durationMs = 0L,
+                        mediaType = mediaType,
+                        folderName = "Downloads",
+                        sizeBytes = if (resolvedUri.scheme == "file") java.io.File(playPath).length() else 0L,
+                        dateAdded = System.currentTimeMillis()
+                    )
+                    com.example.service.MediaPlaybackService.startServiceAndPlay(this, track, listOf(track))
+                }
+            }
             android.content.Intent.ACTION_VIEW -> {
                 val detectedUrlExtra = intent.getStringExtra(com.example.data.downloader.NotificationHelper.EXTRA_DETECTED_URL)
                 if (!detectedUrlExtra.isNullOrBlank()) {
@@ -278,24 +307,12 @@ fun MainAppContent(
                 com.example.service.MediaPlaybackService.instance?.pause()
             },
             onShare = {
-                activeVideoTrack.filePath?.let { path ->
-                    val file = java.io.File(path)
-                    if (file.exists()) {
-                        try {
-                            val uri = androidx.core.content.FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                file
-                            )
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "video/*"
-                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Video"))
-                        } catch (_: Exception) {}
-                    }
-                }
+                com.example.util.FileUtils.shareFile(
+                    context = context,
+                    filePath = activeVideoTrack.filePath ?: activeVideoTrack.mediaUri.toString(),
+                    title = activeVideoTrack.title,
+                    mediaType = activeVideoTrack.mediaType
+                )
             }
         )
     } else {

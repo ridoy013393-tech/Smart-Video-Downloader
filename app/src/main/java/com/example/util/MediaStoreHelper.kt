@@ -294,6 +294,120 @@ object MediaStoreHelper {
     }
 
     /**
+     * Resolves a readable URI for any stored file path or content:// URI.
+     * Priority:
+     * 1. Existing content:// or http(s):// URI
+     * 2. Direct readable File (file://)
+     * 3. MediaStore lookup by DATA path
+     * 4. MediaStore lookup by DISPLAY_NAME
+     * 5. FileProvider URI if file exists
+     */
+    fun resolvePlayableUri(
+        context: Context,
+        filePathOrUri: String?,
+        mediaType: MediaType = MediaType.VIDEO,
+        preferContentUri: Boolean = false
+    ): Uri? {
+        val raw = filePathOrUri?.trim().orEmpty()
+        if (raw.isBlank()) return null
+
+        if (raw.startsWith("content://", ignoreCase = true) ||
+            raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true)
+        ) {
+            return Uri.parse(raw)
+        }
+
+        val file = File(raw)
+        if (!preferContentUri && file.exists() && file.canRead() && file.length() > 0L) {
+            return Uri.fromFile(file)
+        }
+
+        val mediaStoreUri = lookupMediaStoreUri(context, raw, mediaType)
+        if (mediaStoreUri != null) return mediaStoreUri
+
+        if (file.exists() && file.length() > 0L) {
+            if (file.canRead() && !preferContentUri) return Uri.fromFile(file)
+            return try {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+            } catch (_: Exception) {
+                if (file.canRead()) Uri.fromFile(file) else null
+            }
+        }
+        return null
+    }
+
+    /**
+     * Queries MediaStore for a file URI by physical path first, then falls back to DISPLAY_NAME.
+     */
+    fun lookupMediaStoreUri(context: Context, filePath: String, mediaType: MediaType): Uri? {
+        val collections = when (mediaType) {
+            MediaType.AUDIO -> listOf(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+            )
+            MediaType.VIDEO -> listOf(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                }
+            )
+            MediaType.OTHER -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                } else null,
+                MediaStore.Files.getContentUri("external")
+            )
+        }
+
+        val fileName = File(filePath).name
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+
+        for (collection in collections) {
+            // 1. Exact DATA path match
+            try {
+                context.contentResolver.query(
+                    collection,
+                    projection,
+                    "${MediaStore.MediaColumns.DATA} = ?",
+                    arrayOf(filePath),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        return ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // 2. Fallback: DISPLAY_NAME match (Android 10+ Scoped Storage safe)
+            if (fileName.isNotBlank()) {
+                try {
+                    context.contentResolver.query(
+                        collection,
+                        projection,
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(fileName),
+                        "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            return ContentUris.withAppendedId(collection, cursor.getLong(0))
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        return null
+    }
+
+    /**
      * Triggers Android MediaScannerConnection to index the file into Gallery
      */
     fun triggerMediaScan(context: Context, filePath: String, mimeType: String) {
@@ -304,7 +418,7 @@ object MediaStoreHelper {
                 context.applicationContext,
                 arrayOf(file.absolutePath),
                 arrayOf(mimeType)
-            ) { path, uri ->
+            ) { _, _ ->
                 // Media scan indexed into Gallery successfully
             }
         } catch (e: Exception) {

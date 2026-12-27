@@ -80,8 +80,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.1")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "6")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.2")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "7")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -108,10 +108,12 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Automatic in-app update detection directly from GitHub Releases
-            - Floating top-of-screen update banner with direct GitHub download link
+            - Fixed in-app video & audio playback (no longer forces external player picker)
+            - Removed forced MIME override so ExoPlayer auto-sniffs MP4/MKV/WebM/TS containers
+            - Multi-candidate URI fallback (MediaStore content://, FileProvider, direct file://)
+            - Notification PLAY button opens videos directly inside the built-in player
+            - Fixed parallel download EOF gap bug, MediaMuxer safety, and HTML error payload detection
             - In-place update support (consistent signing key — no uninstall needed)
-            - Professional Video & Audio Player with EQ, gestures, tracks & A-B loop
 
             Download the `.apk` file below to update directly without uninstalling the old app.
           files: ${{ steps.apk_info.outputs.apk_path }}

@@ -42,7 +42,7 @@ object MediaScanner {
             context.contentResolver.query(
                 audioUri,
                 audioProjection,
-                "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} > 5000",
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} > 1000 OR ${MediaStore.Audio.Media.SIZE} > 4096",
                 null,
                 "${MediaStore.Audio.Media.DATE_ADDED} DESC"
             )?.use { cursor ->
@@ -160,11 +160,18 @@ object MediaScanner {
             for (dir in appDirs) {
                 if (!dir.exists() || !dir.isDirectory) continue
                 dir.walkTopDown().maxDepth(3).forEach { file ->
-                    if (file.isFile && file.length() > 1024) {
+                    val nameLower = file.name.lowercase()
+                    val isTempFile = nameLower.startsWith("v_tmp_") ||
+                        nameLower.startsWith("a_tmp_") ||
+                        nameLower.startsWith("mux_tmp_") ||
+                        nameLower.startsWith("transcoded_") ||
+                        nameLower.endsWith(".part") ||
+                        nameLower.endsWith(".tmp")
+                    if (file.isFile && !isTempFile && file.length() > 1024) {
                         val path = file.absolutePath
-                        val isVideo = path.endsWith(".mp4", true) || path.endsWith(".mkv", true) || path.endsWith(".webm", true)
+                        val isVideo = path.endsWith(".mp4", true) || path.endsWith(".mkv", true) || path.endsWith(".webm", true) || path.endsWith(".m4v", true) || path.endsWith(".3gp", true)
                         val isAudio = path.endsWith(".mp3", true) || path.endsWith(".m4a", true) || path.endsWith(".aac", true) ||
-                                path.endsWith(".wav", true) || path.endsWith(".ogg", true) || path.endsWith(".flac", true)
+                                path.endsWith(".wav", true) || path.endsWith(".ogg", true) || path.endsWith(".flac", true) || path.endsWith(".opus", true)
 
                         if (isVideo && videoList.none { it.filePath == path }) {
                             videoList.add(

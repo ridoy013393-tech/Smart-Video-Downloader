@@ -433,19 +433,20 @@ class SmartMultiThreadDownloader(
                                     remaining
                                 ).toInt().coerceAtLeast(0)
 
-                                if (maxReadable > 0) {
-                                    val readNow = stream.read(stagingBuffer, stagedBytes, min(65536, maxReadable))
-                                    if (readNow == -1) {
-                                        segmentFullyDone = true
-                                    } else if (readNow > 0) {
-                                        stagedBytes += readNow
-                                        retryCount = 0
-                                    }
+                                val readNow = if (maxReadable > 0) {
+                                    stream.read(stagingBuffer, stagedBytes, min(65536, maxReadable))
+                                } else {
+                                    0
+                                }
+                                val hitEof = readNow == -1
+                                if (readNow > 0) {
+                                    stagedBytes += readNow
+                                    retryCount = 0
                                 }
 
                                 val shouldFlush = stagedBytes >= writeBatchSize ||
-                                        segmentFullyDone ||
-                                        stagedBytes >= segment.getRemainingBytes()
+                                    hitEof ||
+                                    stagedBytes >= segment.getRemainingBytes()
 
                                 if (shouldFlush && stagedBytes > 0) {
                                     val (writeStart, toWrite) = segment.claimWriteRange(stagedBytes)
@@ -461,6 +462,13 @@ class SmartMultiThreadDownloader(
                                         }
                                     }
                                     stagedBytes = 0
+                                }
+
+                                if (hitEof && !segmentFullyDone) {
+                                    if (segment.getRemainingBytes() > 0L) {
+                                        throw java.io.IOException("Unexpected EOF in segment ${segment.segmentId}, ${segment.getRemainingBytes()} bytes remaining")
+                                    }
+                                    segmentFullyDone = true
                                 }
                             }
                         }
