@@ -261,6 +261,8 @@ fun MainAppContent(
     val isUpdateBannerVisible by viewModel.isUpdateBannerVisible.collectAsStateWithLifecycle()
     val availableUpdateInfo by viewModel.availableUpdateInfo.collectAsStateWithLifecycle()
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
+    val browserUrl by viewModel.browserUrl.collectAsStateWithLifecycle()
+    val browserLaunchToken by viewModel.browserLaunchToken.collectAsStateWithLifecycle()
 
     val screens = listOf(
         Screen.HOME,
@@ -690,6 +692,24 @@ fun MainAppContent(
             onDismiss = { viewModel.dismissUpdateBanner() },
             modifier = Modifier.align(Alignment.TopCenter)
         )
+
+        // Built-In VidMate-Style Browser Overlay (launched from the unified Home search/link bar)
+        val activeBrowserUrl = browserUrl
+        if (activeBrowserUrl != null) {
+            com.example.ui.components.InAppBrowserOverlay(
+                initialUrl = activeBrowserUrl,
+                launchToken = browserLaunchToken,
+                viewModel = viewModel,
+                onClose = { viewModel.closeInAppBrowser() },
+                onOpenDownloadsTab = {
+                    navController.navigate(Screen.DOWNLOADER.route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            )
+        }
         }
     }
 }

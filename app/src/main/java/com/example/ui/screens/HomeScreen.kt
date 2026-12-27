@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -96,6 +98,8 @@ import com.example.ui.theme.ElegantOnErrorContainer
 import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
+import com.example.util.SmartInputIntent
+import com.example.util.SmartInputRouter
 
 @Composable
 fun HomeScreen(
@@ -127,6 +131,10 @@ fun HomeScreen(
 
     // Format selection preference on Home: Video or Audio
     var selectedFormatMode by remember { mutableStateOf<MediaType>(MediaType.VIDEO) }
+
+    // Live classification of unified omnibox input (website vs search vs direct video link)
+    val inputIntent = remember(inputUrl) { SmartInputRouter.classify(inputUrl) }
+    val isBrowserIntent = inputIntent is SmartInputIntent.OpenBrowser
 
     LazyColumn(
         modifier = modifier
@@ -314,7 +322,7 @@ fun HomeScreen(
                             color = ElegantTextPrimary
                         )
                         Text(
-                            text = "YouTube, TikTok, Instagram, Facebook & direct links",
+                            text = "Type youtube.com to browse, or paste a video link to download",
                             style = MaterialTheme.typography.bodySmall,
                             color = ElegantTextSecondary,
                             maxLines = 1,
@@ -322,22 +330,26 @@ fun HomeScreen(
                         )
                     }
 
-                    // URL Input Field
+                    // Unified Smart Search / Link Input Field
                     OutlinedTextField(
                         value = inputUrl,
                         onValueChange = { viewModel.onInputUrlChange(it) },
                         placeholder = {
                             Text(
-                                text = "Paste video link here...",
+                                text = "Paste video link or type youtube.com...",
                                 color = ElegantTextSecondary,
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Filled.Link,
-                                contentDescription = "Link",
-                                tint = ElegantLavender,
+                                imageVector = when {
+                                    inputIntent is SmartInputIntent.OpenBrowser && inputIntent.isSearchQuery -> Icons.Filled.Search
+                                    inputIntent is SmartInputIntent.OpenBrowser -> Icons.Filled.Public
+                                    else -> Icons.Filled.Link
+                                },
+                                contentDescription = if (isBrowserIntent) "Website or Search" else "Link",
+                                tint = if (isBrowserIntent) AccentCyan else ElegantLavender,
                                 modifier = Modifier.size(20.dp)
                             )
                         },
@@ -400,7 +412,7 @@ fun HomeScreen(
                         keyboardActions = KeyboardActions(
                             onGo = {
                                 keyboardController?.hide()
-                                viewModel.analyzeCurrentInput()
+                                viewModel.submitSmartInput(inputUrl)
                             }
                         ),
                         modifier = Modifier
@@ -442,11 +454,16 @@ fun HomeScreen(
                         )
                     }
 
-                    // Primary Action Button
+                    // Primary Action Button (Smart: opens browser for websites/searches, downloads for video links)
                     Button(
                         onClick = {
                             keyboardController?.hide()
-                            if (analysisState is AnalysisUiState.Success) {
+                            if (isBrowserIntent || inputIntent is SmartInputIntent.BatchDownload) {
+                                viewModel.submitSmartInput(inputUrl)
+                            } else if (analysisState is AnalysisUiState.Success &&
+                                inputIntent is SmartInputIntent.DirectDownload &&
+                                inputIntent.url == (analysisState as AnalysisUiState.Success).metadata.originalUrl
+                            ) {
                                 val formats = (analysisState as AnalysisUiState.Success).metadata.availableFormats
                                 val bestOption = formats.firstOrNull { it.mediaType == selectedFormatMode }
                                     ?: formats.firstOrNull()
@@ -454,14 +471,14 @@ fun HomeScreen(
                                     viewModel.startDownload((analysisState as AnalysisUiState.Success).metadata, bestOption)
                                 }
                             } else {
-                                viewModel.analyzeCurrentInput()
+                                viewModel.submitSmartInput(inputUrl)
                             }
                         },
-                        enabled = inputUrl.isNotBlank() && analysisState !is AnalysisUiState.Loading,
+                        enabled = inputUrl.isNotBlank() && (isBrowserIntent || analysisState !is AnalysisUiState.Loading),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ElegantLavender,
-                            contentColor = ElegantDeepPlum,
+                            containerColor = if (isBrowserIntent) AccentCyan else ElegantLavender,
+                            contentColor = if (isBrowserIntent) ElegantDarkBg else ElegantDeepPlum,
                             disabledContainerColor = ElegantDarkCard,
                             disabledContentColor = ElegantTextSecondary
                         ),
@@ -470,7 +487,7 @@ fun HomeScreen(
                             .height(50.dp)
                             .testTag("download_button")
                     ) {
-                        if (analysisState is AnalysisUiState.Loading) {
+                        if (!isBrowserIntent && analysisState is AnalysisUiState.Loading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 color = ElegantDeepPlum,
@@ -482,7 +499,22 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1
                             )
-                        } else if (analysisState is AnalysisUiState.Success) {
+                        } else if (inputIntent is SmartInputIntent.OpenBrowser) {
+                            Icon(
+                                imageVector = if (inputIntent.isSearchQuery) Icons.Filled.Search else Icons.Filled.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (inputIntent.isSearchQuery) "Search in Browser" else "Open in Browser",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        } else if (analysisState is AnalysisUiState.Success &&
+                            inputIntent is SmartInputIntent.DirectDownload &&
+                            inputIntent.url == (analysisState as AnalysisUiState.Success).metadata.originalUrl
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.Download,
                                 contentDescription = null,
@@ -502,7 +534,11 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Get Download Options",
+                                text = if (inputIntent is SmartInputIntent.BatchDownload) {
+                                    "Download ${inputIntent.count} Links"
+                                } else {
+                                    "Get Download Options"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1
                             )

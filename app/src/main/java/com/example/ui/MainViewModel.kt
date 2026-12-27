@@ -31,6 +31,8 @@ import com.example.util.ClipboardHelper
 import com.example.util.NetworkConnectionType
 import com.example.util.NetworkHelper
 import com.example.util.NetworkStateInfo
+import com.example.util.SmartInputIntent
+import com.example.util.SmartInputRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -91,6 +93,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Detected Clipboard URL
     private val _detectedClipboardUrl = MutableStateFlow<String?>(null)
     val detectedClipboardUrl: StateFlow<String?> = _detectedClipboardUrl.asStateFlow()
+
+    // In-App Browser Overlay State (VidMate-style)
+    private val _browserUrl = MutableStateFlow<String?>(null)
+    val browserUrl: StateFlow<String?> = _browserUrl.asStateFlow()
+
+    private val _browserLaunchToken = MutableStateFlow(0L)
+    val browserLaunchToken: StateFlow<Long> = _browserLaunchToken.asStateFlow()
 
     // Network Connectivity State
     val isOnline: StateFlow<Boolean> = NetworkHelper.observeNetworkState(application)
@@ -406,8 +415,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openInAppBrowser(url: String) {
+        val normalized = SmartInputRouter.ensureHttpScheme(url)
+        if (!SmartInputRouter.isSafeWebUrl(normalized)) return
+        _browserLaunchToken.value = System.currentTimeMillis()
+        _browserUrl.value = normalized
+    }
+
+    fun closeInAppBrowser() {
+        _browserUrl.value = null
+    }
+
+    /**
+     * Unified smart submission for the Home search/link bar:
+     *  - Website domain or search query -> opens inside VidMate-style in-app browser
+     *  - Direct video/download link -> runs existing analyzeUrl() flow directly
+     *  - Multiple URLs -> routes to batch download dialog
+     */
+    fun submitSmartInput(rawInput: String = _inputUrl.value) {
+        when (val intent = SmartInputRouter.classify(rawInput)) {
+            is SmartInputIntent.Empty -> {
+                _analysisState.value = AnalysisUiState.Error("লিংক বা ওয়েবসাইটের নাম দিন (যেমন youtube.com বা ভিডিও লিংক)।")
+            }
+            is SmartInputIntent.BatchDownload -> {
+                addBatchUrlsFromText(intent.rawText)
+                openBatchDialog()
+                analyzeBatchUrls()
+            }
+            is SmartInputIntent.DirectDownload -> {
+                _inputUrl.value = intent.url
+                _detectedClipboardUrl.value = null
+                _detectedClipboardUrls.value = emptyList()
+                _detectedClipboardStats.value = null
+                notificationHelper.dismissDetectedLinkNotification()
+                analyzeUrl(intent.url)
+            }
+            is SmartInputIntent.OpenBrowser -> {
+                if (_analysisState.value is AnalysisUiState.Error) {
+                    _analysisState.value = AnalysisUiState.Idle
+                }
+                openInAppBrowser(intent.url)
+            }
+        }
+    }
+
     fun analyzeCurrentInput() {
-        analyzeUrl(_inputUrl.value)
+        submitSmartInput(_inputUrl.value)
     }
 
     fun analyzeUrl(url: String) {
