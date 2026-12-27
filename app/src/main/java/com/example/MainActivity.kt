@@ -74,6 +74,7 @@ import com.example.data.model.DownloadStatus
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppHeader
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.FloatingUpdateBanner
 import com.example.ui.navigation.Screen
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.DownloaderScreen
@@ -136,6 +137,7 @@ class MainActivity : ComponentActivity() {
                         val missing = PermissionManager.getMissingPermissions(this@MainActivity)
                         missingPermissions = missing
                         viewModel.checkClipboard(postNotificationIfApplicable = false)
+                        viewModel.checkForUpdatesOnForeground()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -227,6 +229,7 @@ fun MainAppContent(
     val activeDownloadingCount = queueDownloads.count { it.status == DownloadStatus.DOWNLOADING }
 
     val isUpdateDialogVisible by viewModel.isUpdateDialogVisible.collectAsStateWithLifecycle()
+    val isUpdateBannerVisible by viewModel.isUpdateBannerVisible.collectAsStateWithLifecycle()
     val availableUpdateInfo by viewModel.availableUpdateInfo.collectAsStateWithLifecycle()
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
 
@@ -290,6 +293,7 @@ fun MainAppContent(
     } else {
         val isSubScreen = currentRoute == Screen.BOT.route || currentRoute == Screen.ABOUT.route
 
+        Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = com.example.ui.theme.ElegantDarkBg,
@@ -621,6 +625,12 @@ fun MainAppContent(
                         },
                         onDismiss = {
                             viewModel.dismissUpdateDialog()
+                        },
+                        onOpenUrl = {
+                            viewModel.openUpdateDownloadPage(preferReleasePage = false)
+                        },
+                        onOpenReleasePage = {
+                            viewModel.openUpdateDownloadPage(preferReleasePage = true)
                         }
                     )
                 }
@@ -633,6 +643,17 @@ fun MainAppContent(
                     onDismiss = { showPlayerModalForTrack = null }
                 )
             }
+        }
+
+        // Auto Floating Top-of-Screen Update Banner (overlays screen when a new release is detected)
+        FloatingUpdateBanner(
+            visible = isUpdateBannerVisible,
+            updateInfo = availableUpdateInfo,
+            onOpenDetails = { viewModel.openUpdateDialog() },
+            onOpenDownloadPage = { viewModel.openUpdateDownloadPage(preferReleasePage = true) },
+            onDismiss = { viewModel.dismissUpdateBanner() },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
         }
     }
 }

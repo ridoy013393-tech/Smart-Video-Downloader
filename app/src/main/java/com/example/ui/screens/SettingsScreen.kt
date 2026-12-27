@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppTheme
+import com.example.data.model.UpdateCheckState
 import com.example.ui.MainViewModel
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
@@ -112,6 +113,7 @@ fun SettingsScreen(
     val bufferSizeKb by viewModel.bufferSizeKb.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
 
     // Dialog States
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -319,9 +321,19 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.SystemUpdate,
                 title = "Check for Updates",
-                subtitle = "Verify latest version and engine updates",
+                subtitle = when (val state = updateCheckState) {
+                    is UpdateCheckState.Checking -> "Checking GitHub for new releases..."
+                    is UpdateCheckState.UpdateAvailable -> "Update available: v${state.updateInfo.latestVersionName} • Tap to download"
+                    is UpdateCheckState.LatestVersionInstalled -> "You're up to date (v${state.currentVersion})"
+                    is UpdateCheckState.Error -> "Update check failed • Tap to retry"
+                    else -> "Check GitHub for the latest version"
+                },
                 onClick = {
-                    viewModel.checkForUpdates(silent = false)
+                    if (updateCheckState is UpdateCheckState.UpdateAvailable) {
+                        viewModel.openUpdateDialog()
+                    } else {
+                        viewModel.checkForUpdates(silent = false)
+                    }
                 },
                 testTag = "setting_item_check_update"
             )

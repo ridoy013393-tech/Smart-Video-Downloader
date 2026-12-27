@@ -201,8 +201,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isUpdateDialogVisible = MutableStateFlow(false)
     val isUpdateDialogVisible: StateFlow<Boolean> = _isUpdateDialogVisible.asStateFlow()
 
+    private val _isUpdateBannerVisible = MutableStateFlow(false)
+    val isUpdateBannerVisible: StateFlow<Boolean> = _isUpdateBannerVisible.asStateFlow()
+
     private val _availableUpdateInfo = MutableStateFlow<AppUpdateInfo?>(null)
     val availableUpdateInfo: StateFlow<AppUpdateInfo?> = _availableUpdateInfo.asStateFlow()
+
+    private var lastUpdateCheckTimeMs: Long = 0L
+    private var lastAutoPromptedVersion: String? = null
 
     private val _socialSectionInfo = MutableStateFlow<com.example.data.model.SocialSectionInfo?>(null)
     val socialSectionInfo: StateFlow<com.example.data.model.SocialSectionInfo?> = _socialSectionInfo.asStateFlow()
@@ -1100,10 +1106,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLockscreenControls(enabled: Boolean) = app.userSettings.setLockScreenControls(enabled)
 
     // ==========================================
-    // Firebase In-App Update Engine Methods
+    // GitHub & Server In-App Update Engine Methods
     // ==========================================
 
+    fun checkForUpdatesOnForeground() {
+        val now = System.currentTimeMillis()
+        // Avoid spamming GitHub API rate limits (re-check silently at most once every 5 minutes)
+        if (now - lastUpdateCheckTimeMs < 5 * 60 * 1000L) return
+        checkForUpdates(silent = true)
+    }
+
     fun checkForUpdates(silent: Boolean = false) {
+        lastUpdateCheckTimeMs = System.currentTimeMillis()
         viewModelScope.launch {
             if (!silent) {
                 _updateCheckState.value = UpdateCheckState.Checking
@@ -1114,10 +1128,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (isAvailable) {
                         _availableUpdateInfo.value = updateInfo
                         _updateCheckState.value = UpdateCheckState.UpdateAvailable(updateInfo)
-                        _isUpdateDialogVisible.value = true
+                        _isUpdateBannerVisible.value = true
+
+                        val versionKey = "${updateInfo.latestVersionName}_${updateInfo.latestVersionCode}"
+                        if (!silent || lastAutoPromptedVersion != versionKey) {
+                            lastAutoPromptedVersion = versionKey
+                            _isUpdateDialogVisible.value = true
+                        }
                     } else {
                         val currentVer = com.example.util.AppConfig.getDisplayVersion(app)
                         _updateCheckState.value = UpdateCheckState.LatestVersionInstalled(currentVer)
+                        _isUpdateBannerVisible.value = false
                         if (silent) {
                             _isUpdateDialogVisible.value = false
                         }
@@ -1131,6 +1152,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             )
+        }
+    }
+
+    fun openUpdateDownloadPage(preferReleasePage: Boolean = false) {
+        val updateInfo = _availableUpdateInfo.value
+        val primary = when {
+            updateInfo == null -> com.example.util.AppConfig.GITHUB_RELEASES_PAGE_URL
+            preferReleasePage && updateInfo.releasePageUrl.isNotBlank() -> updateInfo.releasePageUrl
+            updateInfo.apkDownloadUrl.isNotBlank() -> updateInfo.apkDownloadUrl
+            updateInfo.releasePageUrl.isNotBlank() -> updateInfo.releasePageUrl
+            else -> com.example.util.AppConfig.GITHUB_RELEASES_PAGE_URL
+        }
+        val fallback = updateInfo?.releasePageUrl?.ifBlank { com.example.util.AppConfig.GITHUB_RELEASES_PAGE_URL }
+            ?: com.example.util.AppConfig.GITHUB_RELEASES_PAGE_URL
+        val opened = updateRepo.openUpdatePage(primary, fallback)
+        if (!opened) {
+            android.widget.Toast.makeText(
+                app,
+                "Could not open browser for update link",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -1161,6 +1203,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissUpdateDialog() {
         _isUpdateDialogVisible.value = false
+    }
+
+    fun dismissUpdateBanner() {
+        _isUpdateBannerVisible.value = false
     }
 
     fun openUpdateDialog() {

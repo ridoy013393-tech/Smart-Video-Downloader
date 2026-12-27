@@ -32,7 +32,11 @@ data class AppUpdateInfo(
     @Json(name = "later_button_text")
     val laterButtonText: String = "",
 
-    val releaseNotesList: List<String> = emptyList()
+    val releaseNotesList: List<String> = emptyList(),
+
+    val releasePageUrl: String = "",
+
+    val sourceLabel: String = ""
 )
 
 data class SocialLinkItem(

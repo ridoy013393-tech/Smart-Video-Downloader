@@ -730,11 +730,11 @@ fun AboutScreen(
                     icon = Icons.Filled.SystemUpdate,
                     title = "Check for Updates",
                     subtitle = when (updateState) {
-                        is UpdateCheckState.Checking -> "Checking Firebase for new versions..."
-                        is UpdateCheckState.UpdateAvailable -> "Update available (v${(updateState as UpdateCheckState.UpdateAvailable).updateInfo.latestVersionName}) • Tap to install"
+                        is UpdateCheckState.Checking -> "Checking GitHub for new releases..."
+                        is UpdateCheckState.UpdateAvailable -> "Update available (v${(updateState as UpdateCheckState.UpdateAvailable).updateInfo.latestVersionName}) • Tap to download"
                         is UpdateCheckState.LatestVersionInstalled -> "You are on the latest version (v$appVersion)"
-                        is UpdateCheckState.Error -> "Could not connect to update server • Tap to retry"
-                        else -> "Check Firebase for latest updates"
+                        is UpdateCheckState.Error -> "Could not connect to GitHub • Tap to retry"
+                        else -> "Check GitHub for latest app updates"
                     },
                     onClick = {
                         if (updateState is UpdateCheckState.UpdateAvailable) {

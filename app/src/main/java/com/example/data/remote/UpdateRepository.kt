@@ -40,82 +40,199 @@ class UpdateRepository(
     }
 
     /**
+     * Checks both GitHub Releases API and Firebase Realtime Database for updates.
+     * Picks whichever source reports the newer version (preferring GitHub Releases on tie)
+     * so pushing a new release to GitHub automatically notifies installed users.
+     */
+    suspend fun fetchUpdateInfo(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
+        val githubResult = runCatching { fetchGitHubReleaseUpdate() }
+        val firebaseResult = runCatching { fetchFirebaseUpdate() }
+
+        val githubInfo = githubResult.getOrNull()
+        val firebaseInfo = firebaseResult.getOrNull()
+
+        val selected = when {
+            githubInfo != null && firebaseInfo != null -> {
+                val versionCmp = compareVersions(githubInfo.latestVersionName, firebaseInfo.latestVersionName)
+                when {
+                    versionCmp > 0 -> githubInfo
+                    versionCmp < 0 -> firebaseInfo
+                    githubInfo.latestVersionCode >= firebaseInfo.latestVersionCode -> githubInfo
+                    else -> firebaseInfo
+                }
+            }
+            githubInfo != null -> githubInfo
+            firebaseInfo != null -> firebaseInfo
+            else -> null
+        }
+
+        if (selected != null) {
+            Result.success(selected)
+        } else {
+            val cause = githubResult.exceptionOrNull() ?: firebaseResult.exceptionOrNull()
+            Log.e(TAG, "Failed checking GitHub & Firebase updates", cause)
+            Result.failure(cause ?: Exception("Could not reach GitHub or update server"))
+        }
+    }
+
+    /**
+     * Fetches the latest published release from GitHub Releases API.
+     */
+    private fun fetchGitHubReleaseUpdate(): AppUpdateInfo {
+        val bodyString = fetchHttpString(
+            url = AppConfig.GITHUB_LATEST_RELEASE_API,
+            headers = mapOf(
+                "Accept" to "application/vnd.github+json",
+                "User-Agent" to "SmartVideoDownloader-Updater"
+            )
+        ) ?: throw Exception("Could not reach GitHub Releases")
+
+        val json = JSONObject(bodyString)
+        if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+            throw Exception("Latest GitHub release is not a public release")
+        }
+
+        val rawTag = json.optString("tag_name", "").trim()
+        val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
+        if (versionName.isBlank()) {
+            throw Exception("GitHub release tag is empty")
+        }
+
+        val htmlUrl = json.optString("html_url", "").trim()
+            .ifBlank { AppConfig.GITHUB_RELEASES_PAGE_URL }
+        val bodyMarkdown = json.optString("body", "").trim()
+
+        // Find the first uploaded .apk asset in this GitHub Release
+        var apkAssetUrl = ""
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetName = asset.optString("name", "")
+                val downloadUrl = asset.optString("browser_download_url", "").trim()
+                if (assetName.endsWith(".apk", ignoreCase = true) && downloadUrl.startsWith("https://")) {
+                    apkAssetUrl = downloadUrl
+                    break
+                }
+            }
+        }
+
+        // Extract optional embedded versionCode marker: <!-- versionCode: 7 -->
+        val parsedBuildCode = Regex("""versionCode\s*:\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(bodyMarkdown)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: 0
+
+        val notesList = bodyMarkdown
+            .lineSequence()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotBlank() &&
+                    !line.startsWith("<!--") &&
+                    !line.startsWith("Download the `.apk`", ignoreCase = true)
+            }
+            .map { line ->
+                line.replace(Regex("^#+\\s*"), "")
+                    .replace(Regex("^[-*]\\s*"), "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .toList()
+
+        val formattedNotes = notesList.joinToString("\n") { "• $it" }
+
+        return AppUpdateInfo(
+            latestVersionCode = parsedBuildCode,
+            latestVersionName = versionName,
+            apkDownloadUrl = apkAssetUrl.ifBlank { htmlUrl },
+            releaseNotes = formattedNotes,
+            isForceUpdate = false,
+            updateTitle = "নতুন আপডেট চলে আসছে!",
+            updateMessage = "GitHub-এ নতুন ভার্সন v$versionName পাওয়া গেছে। পুরোনো অ্যাপ আনইনস্টল না করেই সরাসরি আপডেট করতে পারবেন।",
+            updateButtonText = "GitHub থেকে ডাউনলোড করুন",
+            laterButtonText = "পরে",
+            releaseNotesList = notesList,
+            releasePageUrl = htmlUrl,
+            sourceLabel = "GitHub Release"
+        )
+    }
+
+    /**
      * Checks Firebase Realtime Database for app update info.
      * Supports both direct /app_update.json and root /.json format,
      * handling both Array of Strings and single String release_notes.
      */
-    suspend fun fetchUpdateInfo(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
-        try {
-            // First try /app_update.json, then fallback to /.json if needed
-            val primaryUrl = AppConfig.FIREBASE_UPDATE_URL
-            var bodyString = fetchHttpString(primaryUrl)
+    private fun fetchFirebaseUpdate(): AppUpdateInfo {
+        val primaryUrl = AppConfig.FIREBASE_UPDATE_URL
+        var bodyString = fetchHttpString(primaryUrl)
 
-            if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
-                val rootUrl = "${AppConfig.FIREBASE_DATABASE_URL}/.json"
-                bodyString = fetchHttpString(rootUrl)
-            }
-
-            if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
-                return@withContext Result.failure(Exception("No update info found on Firebase"))
-            }
-
-            val rootJson = JSONObject(bodyString)
-            val updateJson = if (rootJson.has("app_update")) {
-                rootJson.optJSONObject("app_update") ?: rootJson
-            } else {
-                rootJson
-            }
-
-            val versionCode = updateJson.optInt("latest_version_code", 1)
-            val versionName = updateJson.optString("latest_version_name", "1.0.0")
-            val downloadUrl = updateJson.optString("apk_download_url", "")
-            val isForce = updateJson.optBoolean("is_force_update", false)
-            val updateTitle = updateJson.optString("update_title", "")
-            val updateMessage = updateJson.optString("update_message", "")
-            val updateButtonText = updateJson.optString("update_button_text", "")
-            val laterButtonText = updateJson.optString("later_button_text", "")
-
-            // Handle release notes (can be JSON Array or String)
-            val notesList = mutableListOf<String>()
-            val releaseNotesFormatted: String = when {
-                updateJson.has("release_notes") && updateJson.optJSONArray("release_notes") != null -> {
-                    val arr = updateJson.getJSONArray("release_notes")
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optString(i, "").trim()
-                        if (item.isNotBlank()) {
-                            notesList.add(item)
-                        }
-                    }
-                    notesList.joinToString("\n") { "• $it" }
-                }
-                updateJson.has("release_notes") -> {
-                    val str = updateJson.optString("release_notes", "").trim()
-                    if (str.isNotBlank()) {
-                        str.split("\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { notesList.add(it) }
-                    }
-                    str
-                }
-                else -> ""
-            }
-
-            val appUpdateInfo = AppUpdateInfo(
-                latestVersionCode = versionCode,
-                latestVersionName = versionName,
-                apkDownloadUrl = downloadUrl,
-                releaseNotes = releaseNotesFormatted,
-                isForceUpdate = isForce,
-                updateTitle = updateTitle,
-                updateMessage = updateMessage,
-                updateButtonText = updateButtonText,
-                laterButtonText = laterButtonText,
-                releaseNotesList = notesList
-            )
-
-            Result.success(appUpdateInfo)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error checking update", e)
-            Result.failure(e)
+        if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
+            val rootUrl = "${AppConfig.FIREBASE_DATABASE_URL}/.json"
+            bodyString = fetchHttpString(rootUrl)
         }
+
+        if (bodyString.isNullOrBlank() || bodyString.trim() == "null") {
+            throw Exception("No update info found on Firebase")
+        }
+
+        val rootJson = JSONObject(bodyString)
+        val updateJson = if (rootJson.has("app_update")) {
+            rootJson.optJSONObject("app_update") ?: rootJson
+        } else {
+            rootJson
+        }
+
+        val versionCode = updateJson.optInt("latest_version_code", 0)
+        val versionName = updateJson.optString("latest_version_name", "1.0.0")
+            .trim()
+            .removePrefix("v")
+            .removePrefix("V")
+        val downloadUrl = updateJson.optString("apk_download_url", "").trim()
+        val isForce = updateJson.optBoolean("is_force_update", false)
+        val updateTitle = updateJson.optString("update_title", "")
+        val updateMessage = updateJson.optString("update_message", "")
+        val updateButtonText = updateJson.optString("update_button_text", "")
+        val laterButtonText = updateJson.optString("later_button_text", "")
+
+        // Handle release notes (can be JSON Array or String)
+        val notesList = mutableListOf<String>()
+        val releaseNotesFormatted: String = when {
+            updateJson.has("release_notes") && updateJson.optJSONArray("release_notes") != null -> {
+                val arr = updateJson.getJSONArray("release_notes")
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotBlank()) {
+                        notesList.add(item)
+                    }
+                }
+                notesList.joinToString("\n") { "• $it" }
+            }
+            updateJson.has("release_notes") -> {
+                val str = updateJson.optString("release_notes", "").trim()
+                if (str.isNotBlank()) {
+                    str.split("\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { notesList.add(it) }
+                }
+                str
+            }
+            else -> ""
+        }
+
+        return AppUpdateInfo(
+            latestVersionCode = versionCode,
+            latestVersionName = versionName,
+            apkDownloadUrl = downloadUrl,
+            releaseNotes = releaseNotesFormatted,
+            isForceUpdate = isForce,
+            updateTitle = updateTitle,
+            updateMessage = updateMessage,
+            updateButtonText = updateButtonText,
+            laterButtonText = laterButtonText,
+            releaseNotesList = notesList,
+            releasePageUrl = if (downloadUrl.contains("github.com", ignoreCase = true)) downloadUrl else AppConfig.GITHUB_RELEASES_PAGE_URL,
+            sourceLabel = "Server Update"
+        )
     }
 
     /**
@@ -175,23 +292,88 @@ class UpdateRepository(
         }
     }
 
-    private fun fetchHttpString(url: String): String? {
-        val request = Request.Builder()
-            .url(url)
-            .get()
-            .build()
-        return client.newCall(request).execute().use { response ->
+    private fun fetchHttpString(url: String, headers: Map<String, String> = emptyMap()): String? {
+        val builder = Request.Builder().url(url).get()
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        return client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) return@use null
             response.body?.string()
         }
     }
 
     /**
-     * Checks if the received update is newer than the currently installed app
+     * Checks if the received update is newer than the currently installed app.
+     * Supports both integer versionCode comparison and semantic versionName comparison
+     * so GitHub Release tags like v1.5.0 work automatically.
      */
     fun isUpdateAvailable(updateInfo: AppUpdateInfo): Boolean {
         val currentBuild = AppConfig.getDisplayBuildNumber(context).toIntOrNull() ?: 1
-        return updateInfo.latestVersionCode > currentBuild && updateInfo.apkDownloadUrl.isNotBlank()
+        val currentVersion = AppConfig.getDisplayVersion(context)
+        val hasValidUrl = isSafeHttpsUrl(updateInfo.apkDownloadUrl) || isSafeHttpsUrl(updateInfo.releasePageUrl)
+        if (!hasValidUrl) return false
+
+        val isNewerBuild = updateInfo.latestVersionCode > 0 && updateInfo.latestVersionCode > currentBuild
+        val isNewerVersionName = compareVersions(updateInfo.latestVersionName, currentVersion) > 0
+        return isNewerBuild || isNewerVersionName
+    }
+
+    /**
+     * Opens the GitHub Release page or direct APK download URL in the user's browser.
+     * Validates HTTPS scheme and safely falls back to the GitHub Releases page.
+     */
+    fun openUpdatePage(
+        primaryUrl: String,
+        fallbackUrl: String = AppConfig.GITHUB_RELEASES_PAGE_URL
+    ): Boolean {
+        val candidates = listOf(primaryUrl.trim(), fallbackUrl.trim(), AppConfig.GITHUB_RELEASES_PAGE_URL)
+            .distinct()
+            .filter { isSafeHttpsUrl(it) }
+
+        for (target in candidates) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed opening update URL: $target", e)
+            }
+        }
+        return false
+    }
+
+    private fun isSafeHttpsUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.startsWith("https://", ignoreCase = true)
+    }
+
+    /**
+     * Semantic version comparison (e.g. "1.5.0" > "1.4.1", "1.4.10" > "1.4.2").
+     * Returns > 0 if remote is newer, 0 if equal, < 0 if older.
+     */
+    fun compareVersions(remote: String, local: String): Int {
+        val rParts = parseVersionParts(remote)
+        val lParts = parseVersionParts(local)
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r != l) return r.compareTo(l)
+        }
+        return 0
+    }
+
+    private fun parseVersionParts(version: String): List<Int> {
+        val cleaned = version.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore("-")
+            .substringBefore("+")
+        if (cleaned.isBlank()) return listOf(0)
+        return cleaned.split(".").map { segment ->
+            segment.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
     }
 
     /**
