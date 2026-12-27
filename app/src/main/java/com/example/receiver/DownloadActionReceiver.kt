@@ -123,7 +123,9 @@ class DownloadActionReceiver : BroadcastReceiver() {
             val appIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            context.startActivity(appIntent)
+            try {
+                context.startActivity(appIntent)
+            } catch (_: Exception) {}
         }
     }
 

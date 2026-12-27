@@ -389,96 +389,82 @@ class SmartMultiThreadDownloader(
                 headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
                 val response = multiSocketClient.newCall(reqBuilder.build()).execute()
-                val code = response.code
+                response.use { resp ->
+                    val code = resp.code
 
-                if ((code == 403 || code == 400) && !useClean) {
-                    response.close()
-                    useClean = true
-                    continue
-                }
-
-                if (code != 206 && code != 200) {
-                    response.close()
-                    if (code == 403 || code == 416 || code == 401 || code == 429) {
-                        throw IllegalStateException("Range part failed with HTTP $code")
+                    if ((code == 403 || code == 400) && !useClean) {
+                        useClean = true
+                        return@use
                     }
-                    retryCount++
-                    if (retryCount >= maxRetries) {
-                        throw IllegalStateException("Range part failed with HTTP $code after $retryCount retries")
+
+                    // Server ignored Range header for a non-zero segment; abort parallel mode to prevent file corruption
+                    if (currentStart > 0L && code == 200) {
+                        throw IllegalStateException("HTTP 416 Server ignored Range header for segment starting at $currentStart")
                     }
-                    delay(250L * retryCount)
-                    continue
-                }
 
-                val body = response.body ?: throw IllegalStateException("Empty body on range part")
-                val stream: InputStream = body.byteStream()
-                val raf = RandomAccessFile(targetFile, "rw")
-                raf.seek(currentStart)
-
-                val stagingBuffer = ByteArray(writeBatchSize)
-                var stagedBytes = 0
-                var pendingProgressBytes = 0
-                var lastReportTime = System.currentTimeMillis()
-                var segmentFullyDone = false
-
-                try {
-                    while (isActive && !segmentFullyDone) {
-                        val remaining = segment.getRemainingBytes()
-                        if (remaining <= 0L) {
-                            segmentFullyDone = true
-                            break
+                    if (code != 206 && code != 200) {
+                        if (code == 403 || code == 416 || code == 401 || code == 429) {
+                            throw IllegalStateException("Range part failed with HTTP $code")
                         }
-
-                        val maxReadable = min(
-                            (stagingBuffer.size - stagedBytes).toLong(),
-                            remaining
-                        ).toInt().coerceAtLeast(0)
-
-                        if (maxReadable > 0) {
-                            val readNow = stream.read(stagingBuffer, stagedBytes, min(65536, maxReadable))
-                            if (readNow == -1) {
-                                segmentFullyDone = true
-                            } else if (readNow > 0) {
-                                stagedBytes += readNow
-                                pendingProgressBytes += readNow
-                                retryCount = 0
-
-                                val now = System.currentTimeMillis()
-                                if (pendingProgressBytes >= 65536 || now - lastReportTime >= 150) {
-                                    onBytesReceived(pendingProgressBytes)
-                                    pendingProgressBytes = 0
-                                    lastReportTime = now
-                                }
-                            }
+                        retryCount++
+                        if (retryCount >= maxRetries) {
+                            throw IllegalStateException("Range part failed with HTTP $code after $retryCount retries")
                         }
+                        delay(250L * retryCount)
+                        return@use
+                    }
 
-                        val shouldFlush = stagedBytes >= writeBatchSize ||
-                                segmentFullyDone ||
-                                stagedBytes >= segment.getRemainingBytes()
+                    val body = resp.body ?: throw IllegalStateException("Empty body on range part")
+                    body.byteStream().use { stream ->
+                        RandomAccessFile(targetFile, "rw").use { raf ->
+                            val stagingBuffer = ByteArray(writeBatchSize)
+                            var stagedBytes = 0
+                            var segmentFullyDone = false
 
-                        if (shouldFlush && stagedBytes > 0) {
-                            val (writeStart, toWrite) = segment.claimWriteRange(stagedBytes)
-                            if (toWrite <= 0) {
-                                // Tail was stolen by another faster worker
-                                segmentFullyDone = true
-                            } else {
-                                raf.seek(writeStart)
-                                raf.write(stagingBuffer, 0, toWrite)
-                                if (toWrite < stagedBytes) {
+                            while (isActive && !segmentFullyDone) {
+                                val remaining = segment.getRemainingBytes()
+                                if (remaining <= 0L) {
                                     segmentFullyDone = true
+                                    break
+                                }
+
+                                val maxReadable = min(
+                                    (stagingBuffer.size - stagedBytes).toLong(),
+                                    remaining
+                                ).toInt().coerceAtLeast(0)
+
+                                if (maxReadable > 0) {
+                                    val readNow = stream.read(stagingBuffer, stagedBytes, min(65536, maxReadable))
+                                    if (readNow == -1) {
+                                        segmentFullyDone = true
+                                    } else if (readNow > 0) {
+                                        stagedBytes += readNow
+                                        retryCount = 0
+                                    }
+                                }
+
+                                val shouldFlush = stagedBytes >= writeBatchSize ||
+                                        segmentFullyDone ||
+                                        stagedBytes >= segment.getRemainingBytes()
+
+                                if (shouldFlush && stagedBytes > 0) {
+                                    val (writeStart, toWrite) = segment.claimWriteRange(stagedBytes)
+                                    if (toWrite <= 0) {
+                                        // Tail was stolen by another faster worker
+                                        segmentFullyDone = true
+                                    } else {
+                                        raf.seek(writeStart)
+                                        raf.write(stagingBuffer, 0, toWrite)
+                                        onBytesReceived(toWrite)
+                                        if (toWrite < stagedBytes) {
+                                            segmentFullyDone = true
+                                        }
+                                    }
+                                    stagedBytes = 0
                                 }
                             }
-                            stagedBytes = 0
                         }
                     }
-
-                    if (pendingProgressBytes > 0) {
-                        onBytesReceived(pendingProgressBytes)
-                    }
-                } finally {
-                    try { raf.close() } catch (_: Exception) {}
-                    try { stream.close() } catch (_: Exception) {}
-                    response.close()
                 }
 
             } catch (e: CancellationException) {
@@ -570,38 +556,38 @@ class SmartMultiThreadDownloader(
         val response = currentResponse
         val code = response.code
 
-        if (!response.isSuccessful && code != 206) {
-            response.close()
-            throw IllegalStateException("Server returned HTTP $code for stream download")
-        }
-
-        val body = response.body ?: throw IllegalStateException("Empty response body")
-        val contentLength = body.contentLength()
-        val finalTotal = when {
-            code == 206 && contentLength > 0 -> useOffset + contentLength
-            contentLength > 0 -> contentLength
-            totalBytes > 0 -> totalBytes
-            else -> 0L
-        }
-
-        val writeBatchSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(256 * 1024, 512 * 1024)
-        val inputStream: InputStream = body.byteStream()
-        val randomAccessFile = RandomAccessFile(targetFile, "rw")
-
-        if (useOffset > 0 && code == 206) {
-            randomAccessFile.seek(useOffset)
-        } else {
-            randomAccessFile.setLength(0)
-        }
-
-        val stagingBuffer = ByteArray(writeBatchSize)
-        var stagedBytes = 0
+        val finalTotal: Long
         var currentDownloaded = useOffset
 
-        val speedCalculator = RollingSpeedCalculator()
-        var lastUiTime = System.currentTimeMillis()
+        response.use { resp ->
+            if (!resp.isSuccessful && code != 206) {
+                throw IllegalStateException("Server returned HTTP $code for stream download")
+            }
 
-        try {
+            val body = resp.body ?: throw IllegalStateException("Empty response body")
+            val contentLength = body.contentLength()
+            finalTotal = when {
+                code == 206 && contentLength > 0 -> useOffset + contentLength
+                contentLength > 0 -> contentLength
+                totalBytes > 0 -> totalBytes
+                else -> 0L
+            }
+
+            val writeBatchSize = (userSettings.bufferSizeKb.value * 1024).coerceIn(256 * 1024, 512 * 1024)
+            body.byteStream().use { inputStream ->
+                RandomAccessFile(targetFile, "rw").use { randomAccessFile ->
+                    if (useOffset > 0 && code == 206) {
+                        randomAccessFile.seek(useOffset)
+                    } else {
+                        currentDownloaded = 0L
+                        randomAccessFile.setLength(0)
+                    }
+
+                    val stagingBuffer = ByteArray(writeBatchSize)
+                    var stagedBytes = 0
+
+                    val speedCalculator = RollingSpeedCalculator()
+                    var lastUiTime = System.currentTimeMillis()
             while (true) {
                 if (!isActive) {
                     throw CancellationException("Continuous download cancelled")
@@ -650,12 +636,10 @@ class SmartMultiThreadDownloader(
                             )
                         )
                     }
+                    }
+                }
                 }
             }
-        } finally {
-            try { randomAccessFile.close() } catch (_: Exception) {}
-            try { inputStream.close() } catch (_: Exception) {}
-            response.close()
         }
 
         onProgress(

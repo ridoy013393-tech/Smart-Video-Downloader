@@ -185,7 +185,7 @@ class NotificationHelper(private val context: Context) {
         } else if (totalBytes > 0) {
             builder.setProgress(100, progressPercent.coerceIn(0, 100), false)
         } else {
-            builder.setProgress(100, progressPercent.coerceIn(0, 100), false)
+            builder.setProgress(0, 0, true)
         }
 
         if (!isMuxing) {

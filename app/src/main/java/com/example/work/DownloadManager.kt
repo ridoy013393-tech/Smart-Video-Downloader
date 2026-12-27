@@ -19,9 +19,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import androidx.lifecycle.Observer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -198,10 +200,8 @@ class DownloadManager(
                 downloadDao.deleteDownload(entity)
             }
 
-            // Remove from progress map
-            val currentMap = _downloadProgressMap.value.toMutableMap()
-            currentMap.remove(downloadId)
-            _downloadProgressMap.value = currentMap
+            // Remove from progress map atomically
+            _downloadProgressMap.update { it - downloadId }
         }
     }
 
@@ -219,39 +219,44 @@ class DownloadManager(
      */
     private fun observeWork(downloadId: Long, workId: UUID) {
         scope.launch(Dispatchers.Main) {
-            workManager.getWorkInfoByIdLiveData(workId).observeForever { workInfo ->
-                if (workInfo == null) return@observeForever
+            val liveData = workManager.getWorkInfoByIdLiveData(workId)
+            val observer = object : Observer<WorkInfo?> {
+                override fun onChanged(value: WorkInfo?) {
+                    val workInfo = value ?: return
 
-                val progressData = workInfo.progress
-                val percent = progressData.getInt(VideoDownloadWorker.KEY_PROGRESS_PERCENT, 0)
-                val downloaded = progressData.getLong(VideoDownloadWorker.KEY_DOWNLOADED_BYTES, 0L)
-                val total = progressData.getLong(VideoDownloadWorker.KEY_TOTAL_BYTES, 0L)
-                val speed = progressData.getLong(VideoDownloadWorker.KEY_SPEED_BYTES_PER_SEC, 0L)
+                    val progressData = workInfo.progress
+                    val percent = progressData.getInt(VideoDownloadWorker.KEY_PROGRESS_PERCENT, 0)
+                    val downloaded = progressData.getLong(VideoDownloadWorker.KEY_DOWNLOADED_BYTES, 0L)
+                    val total = progressData.getLong(VideoDownloadWorker.KEY_TOTAL_BYTES, 0L)
+                    val speed = progressData.getLong(VideoDownloadWorker.KEY_SPEED_BYTES_PER_SEC, 0L)
 
-                val status = when (workInfo.state) {
-                    WorkInfo.State.ENQUEUED -> DownloadStatus.PENDING
-                    WorkInfo.State.RUNNING -> DownloadStatus.DOWNLOADING
-                    WorkInfo.State.SUCCEEDED -> DownloadStatus.COMPLETED
-                    WorkInfo.State.FAILED -> DownloadStatus.FAILED
-                    WorkInfo.State.CANCELLED -> DownloadStatus.PAUSED
-                    WorkInfo.State.BLOCKED -> DownloadStatus.PENDING
-                }
+                    val status = when (workInfo.state) {
+                        WorkInfo.State.ENQUEUED -> DownloadStatus.PENDING
+                        WorkInfo.State.RUNNING -> DownloadStatus.DOWNLOADING
+                        WorkInfo.State.SUCCEEDED -> DownloadStatus.COMPLETED
+                        WorkInfo.State.FAILED -> DownloadStatus.FAILED
+                        WorkInfo.State.CANCELLED -> DownloadStatus.PAUSED
+                        WorkInfo.State.BLOCKED -> DownloadStatus.PENDING
+                    }
 
-                val current = _downloadProgressMap.value.toMutableMap()
-                current[downloadId] = DownloadProgressInfo(
-                    id = downloadId,
-                    downloadedBytes = downloaded,
-                    totalBytes = total,
-                    progressPercentage = percent,
-                    speedBytesPerSec = speed,
-                    status = status
-                )
-                _downloadProgressMap.value = current
+                    _downloadProgressMap.update { current ->
+                        current + (downloadId to DownloadProgressInfo(
+                            id = downloadId,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            progressPercentage = percent,
+                            speedBytesPerSec = speed,
+                            status = status
+                        ))
+                    }
 
-                if (workInfo.state.isFinished) {
-                    activeWorkMap.remove(downloadId)
+                    if (workInfo.state.isFinished) {
+                        activeWorkMap.remove(downloadId)
+                        liveData.removeObserver(this)
+                    }
                 }
             }
+            liveData.observeForever(observer)
         }
     }
 

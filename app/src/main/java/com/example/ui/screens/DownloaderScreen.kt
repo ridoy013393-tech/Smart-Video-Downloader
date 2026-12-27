@@ -180,9 +180,9 @@ fun DownloaderScreen(
         )
     }
 
-    if (itemToSchedule != null) {
+    itemToSchedule?.let { scheduleTarget ->
         ScheduleDownloadDialog(
-            entity = itemToSchedule!!,
+            entity = scheduleTarget,
             onDismiss = { itemToSchedule = null },
             onConfirmSchedule = { downloadId, scheduledTime, resumeOnWifi ->
                 viewModel.scheduleDownload(downloadId, scheduledTime, resumeOnWifi)
@@ -228,31 +228,31 @@ fun DownloaderScreen(
         )
     }
 
-    if (itemToDelete != null) {
+    itemToDelete?.let { deleteTarget ->
         DeleteConfirmDialog(
-            title = itemToDelete!!.title,
+            title = deleteTarget.title,
             onDismiss = { itemToDelete = null },
             onConfirm = { deletePhysicalFile ->
-                viewModel.deleteDownload(itemToDelete!!, deletePhysicalFile)
+                viewModel.deleteDownload(deleteTarget, deletePhysicalFile)
                 itemToDelete = null
             }
         )
     }
 
-    if (itemToRename != null) {
+    itemToRename?.let { renameTarget ->
         RenameFileDialog(
-            currentName = itemToRename!!.title,
+            currentName = renameTarget.title,
             onDismiss = { itemToRename = null },
             onConfirm = { newTitle ->
-                viewModel.renameDownload(itemToRename!!.id, newTitle)
+                viewModel.renameDownload(renameTarget.id, newTitle)
                 itemToRename = null
             }
         )
     }
 
-    if (itemForInfo != null) {
+    itemForInfo?.let { infoTarget ->
         FileInfoDialog(
-            entity = itemForInfo!!,
+            entity = infoTarget,
             onDismiss = { itemForInfo = null }
         )
     }

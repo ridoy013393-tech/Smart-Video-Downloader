@@ -608,20 +608,22 @@ fun MainAppContent(
             }
 
             // In-App Update Engine Dialog
-            if (isUpdateDialogVisible && availableUpdateInfo != null) {
-                AppUpdateDialog(
-                    updateInfo = availableUpdateInfo!!,
-                    downloadState = updateDownloadState,
-                    onStartDownload = {
-                        viewModel.startUpdateDownload()
-                    },
-                    onInstall = {
-                        viewModel.installDownloadedApk()
-                    },
-                    onDismiss = {
-                        viewModel.dismissUpdateDialog()
-                    }
-                )
+            if (isUpdateDialogVisible) {
+                availableUpdateInfo?.let { updateInfo ->
+                    AppUpdateDialog(
+                        updateInfo = updateInfo,
+                        downloadState = updateDownloadState,
+                        onStartDownload = {
+                            viewModel.startUpdateDownload()
+                        },
+                        onInstall = {
+                            viewModel.installDownloadedApk()
+                        },
+                        onDismiss = {
+                            viewModel.dismissUpdateDialog()
+                        }
+                    )
+                }
             }
 
             // Professional Audio Player Modal Sheet

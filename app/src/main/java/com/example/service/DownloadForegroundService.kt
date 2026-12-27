@@ -80,6 +80,15 @@ class DownloadForegroundService : Service() {
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            stopSelf()
+        }
+    }
+
+    private fun safeNotify(id: Int, notification: Notification) {
+        try {
+            notificationManager.notify(id, notification)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -114,7 +123,7 @@ class DownloadForegroundService : Service() {
                             isMuxing = singleItem.isMuxing,
                             isForegroundService = true
                         )
-                        notificationManager.notify(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE, notification)
+                        safeNotify(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE, notification)
                     } else {
                         // Multiple downloads in progress: create an aggregate notification
                         val totalDownloaded = activeList.sumOf { it.downloadedBytes }
@@ -133,7 +142,7 @@ class DownloadForegroundService : Service() {
                             totalBytes = totalSize,
                             speedBytesPerSec = totalSpeed
                         )
-                        notificationManager.notify(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE, notification)
+                        safeNotify(NotificationHelper.NOTIFICATION_ID_FOREGROUND_SERVICE, notification)
                     }
                 } else {
                     checkIfShouldStop(repository)

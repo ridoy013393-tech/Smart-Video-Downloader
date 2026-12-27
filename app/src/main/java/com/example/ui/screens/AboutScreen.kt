@@ -63,7 +63,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,6 +101,7 @@ fun AboutScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val appVersion = remember { AppConfig.getDisplayVersion(context) }
     val buildNumber = remember { AppConfig.getDisplayBuildNumber(context) }
 
@@ -406,7 +409,9 @@ fun AboutScreen(
                 // Export / Download APK Button
                 OutlinedButton(
                     onClick = {
-                        com.example.util.FileUtils.exportApk(context)
+                        coroutineScope.launch {
+                            com.example.util.FileUtils.exportApkAsync(context)
+                        }
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.5f)),
@@ -584,8 +589,9 @@ fun AboutScreen(
         }
 
         // Dynamic Firebase Social Community Section
-        if (socialSection != null && socialSection!!.enabled && socialSection!!.links.isNotEmpty()) {
-            val validLinks = socialSection!!.links.filter { it.enabled && it.url.isNotBlank() }
+        val activeSocial = socialSection
+        if (activeSocial != null && activeSocial.enabled && activeSocial.links.isNotEmpty()) {
+            val validLinks = activeSocial.links.filter { it.enabled && it.url.isNotBlank() }
             if (validLinks.isNotEmpty()) {
                 Card(
                     modifier = Modifier
@@ -603,17 +609,17 @@ fun AboutScreen(
                     ) {
                         Column {
                             Text(
-                                text = socialSection!!.title,
+                                text = activeSocial.title,
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp
                                 ),
                                 color = ElegantLavender
                             )
-                            if (socialSection!!.subtitle.isNotBlank()) {
+                            if (activeSocial.subtitle.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = socialSection!!.subtitle,
+                                    text = activeSocial.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ElegantTextSecondary,
                                     fontSize = 12.sp

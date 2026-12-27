@@ -180,9 +180,10 @@ class UpdateRepository(
             .url(url)
             .get()
             .build()
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) return null
-        return response.body?.string()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            response.body?.string()
+        }
     }
 
     /**
@@ -216,54 +217,55 @@ class UpdateRepository(
                 .header("User-Agent", "SmartVideoDownloader-Updater/1.0")
                 .build()
 
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                emit(UpdateDownloadState.Failed("Download failed: HTTP ${response.code}"))
-                return@flow
-            }
-
-            val body = response.body ?: run {
-                emit(UpdateDownloadState.Failed("Empty response from server"))
-                return@flow
-            }
-
-            val totalBytes = body.contentLength()
-            inputStream = body.byteStream()
-            outputStream = BufferedOutputStream(FileOutputStream(destinationFile), 256 * 1024)
-
-            val buffer = ByteArray(128 * 1024)
-            var bytesRead: Int
-            var totalBytesRead = 0L
-            var lastEmitTime = System.currentTimeMillis()
-            var bytesSinceLastEmit = 0L
-
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                outputStream.write(buffer, 0, bytesRead)
-                totalBytesRead += bytesRead
-                bytesSinceLastEmit += bytesRead
-
-                val now = System.currentTimeMillis()
-                val delta = now - lastEmitTime
-                if (delta >= 400 || totalBytesRead == totalBytes) {
-                    val speedBytesPerSec = if (delta > 0) (bytesSinceLastEmit * 1000) / delta else 0
-                    val speedFormatted = formatSpeed(speedBytesPerSec)
-                    val percent = if (totalBytes > 0) ((totalBytesRead * 100) / totalBytes).toInt() else 0
-
-                    emit(
-                        UpdateDownloadState.Downloading(
-                            progressPercent = percent.coerceIn(0, 100),
-                            downloadedBytes = totalBytesRead,
-                            totalBytes = totalBytes,
-                            speedFormatted = speedFormatted
-                        )
-                    )
-
-                    lastEmitTime = now
-                    bytesSinceLastEmit = 0L
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    emit(UpdateDownloadState.Failed("Download failed: HTTP ${response.code}"))
+                    return@flow
                 }
-            }
 
-            outputStream.flush()
+                val body = response.body ?: run {
+                    emit(UpdateDownloadState.Failed("Empty response from server"))
+                    return@flow
+                }
+
+                val totalBytes = body.contentLength()
+                inputStream = body.byteStream()
+                outputStream = BufferedOutputStream(FileOutputStream(destinationFile), 256 * 1024)
+
+                val buffer = ByteArray(128 * 1024)
+                var bytesRead: Int
+                var totalBytesRead = 0L
+                var lastEmitTime = System.currentTimeMillis()
+                var bytesSinceLastEmit = 0L
+
+                while (inputStream!!.read(buffer).also { bytesRead = it } != -1) {
+                    outputStream!!.write(buffer, 0, bytesRead)
+                    totalBytesRead += bytesRead
+                    bytesSinceLastEmit += bytesRead
+
+                    val now = System.currentTimeMillis()
+                    val delta = now - lastEmitTime
+                    if (delta >= 400 || totalBytesRead == totalBytes) {
+                        val speedBytesPerSec = if (delta > 0) (bytesSinceLastEmit * 1000) / delta else 0
+                        val speedFormatted = formatSpeed(speedBytesPerSec)
+                        val percent = if (totalBytes > 0) ((totalBytesRead * 100) / totalBytes).toInt() else 0
+
+                        emit(
+                            UpdateDownloadState.Downloading(
+                                progressPercent = percent.coerceIn(0, 100),
+                                downloadedBytes = totalBytesRead,
+                                totalBytes = totalBytes,
+                                speedFormatted = speedFormatted
+                            )
+                        )
+
+                        lastEmitTime = now
+                        bytesSinceLastEmit = 0L
+                    }
+                }
+
+                outputStream!!.flush()
+            }
 
             // Verify if downloaded file is a valid APK package before marking complete
             val pkgInfo = context.packageManager.getPackageArchiveInfo(destinationFile.absolutePath, 0)

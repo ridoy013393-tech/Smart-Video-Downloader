@@ -68,9 +68,12 @@ class AiAssistantRepository(context: Context? = null) {
                 .header("Accept", "application/json, text/plain, */*")
                 .build()
 
-            val response = client.newCall(request).execute()
-            val bodyString = response.body?.string().orEmpty()
-            response.close()
+            val bodyString = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext AiResult.Error("এআই সার্ভার ত্রুটি (HTTP ${response.code})")
+                }
+                response.body?.string().orEmpty()
+            }
 
             if (bodyString.isBlank()) {
                 return@withContext AiResult.Error("এআই সার্ভার থেকে কোনো উত্তর পাওয়া যায়নি")

@@ -555,8 +555,39 @@ object MediaMuxerHelper {
             var sawInputEOS = false
             var sawOutputEOS = false
             val timeoutUs = 5000L
+            var idleIterations = 0
+            val maxIdleIterations = 600
 
-            while (!sawOutputEOS) {
+            fun drainEncoder() {
+                while (true) {
+                    val encOutIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    if (encOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val newFormat = encoder.outputFormat
+                        muxerTrack = muxer.addTrack(newFormat)
+                        muxer.start()
+                        muxerStarted = true
+                        idleIterations = 0
+                    } else if (encOutIndex >= 0) {
+                        val encOutBuf = encoder.getOutputBuffer(encOutIndex)
+                        if (encOutBuf != null && bufferInfo.size > 0 && muxerStarted) {
+                            encOutBuf.position(bufferInfo.offset)
+                            encOutBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            muxer.writeSampleData(muxerTrack, encOutBuf, bufferInfo)
+                        }
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            sawOutputEOS = true
+                        }
+                        encoder.releaseOutputBuffer(encOutIndex, false)
+                        idleIterations = 0
+                    } else {
+                        break
+                    }
+                }
+            }
+
+            while (!sawOutputEOS && idleIterations < maxIdleIterations) {
+                var madeProgress = false
+
                 // 1. Feed input data to decoder
                 if (!sawInputEOS) {
                     val inputBufIndex = decoder.dequeueInputBuffer(timeoutUs)
@@ -572,54 +603,53 @@ object MediaMuxerHelper {
                                 decoder.queueInputBuffer(inputBufIndex, 0, sampleSize, pts, 0)
                                 extractor.advance()
                             }
+                            madeProgress = true
                         }
                     }
                 }
 
-                // 2. Dequeue decoded PCM buffers from decoder
+                // 2. Dequeue decoded PCM buffers from decoder and queue reliably to encoder
                 val decOutIndex = decoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 if (decOutIndex >= 0) {
+                    madeProgress = true
+                    val isEos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                     val pcmBuf = decoder.getOutputBuffer(decOutIndex)
-                    if (pcmBuf != null && bufferInfo.size > 0) {
+                    val decSize = bufferInfo.size
+                    val decOffset = bufferInfo.offset
+                    val decPts = bufferInfo.presentationTimeUs
+
+                    var queued = false
+                    var attempts = 0
+                    while (!queued && attempts < 100) {
                         val encInIndex = encoder.dequeueInputBuffer(timeoutUs)
                         if (encInIndex >= 0) {
                             val encInBuf = encoder.getInputBuffer(encInIndex)
                             if (encInBuf != null) {
                                 encInBuf.clear()
-                                pcmBuf.position(bufferInfo.offset)
-                                pcmBuf.limit(bufferInfo.offset + bufferInfo.size)
-                                encInBuf.put(pcmBuf)
-                                val flags = if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
-                                encoder.queueInputBuffer(encInIndex, 0, bufferInfo.size, bufferInfo.presentationTimeUs, flags)
+                                if (pcmBuf != null && decSize > 0) {
+                                    pcmBuf.position(decOffset)
+                                    pcmBuf.limit(decOffset + decSize)
+                                    encInBuf.put(pcmBuf)
+                                }
+                                val flags = if (isEos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
+                                encoder.queueInputBuffer(encInIndex, 0, if (pcmBuf != null && decSize > 0) decSize else 0, decPts, flags)
                             }
-                        }
-                    } else if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        val encInIndex = encoder.dequeueInputBuffer(timeoutUs)
-                        if (encInIndex >= 0) {
-                            encoder.queueInputBuffer(encInIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            queued = true
+                        } else {
+                            drainEncoder()
+                            attempts++
                         }
                     }
                     decoder.releaseOutputBuffer(decOutIndex, false)
                 }
 
                 // 3. Dequeue encoded AAC buffers from encoder
-                val encOutIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
-                if (encOutIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val newFormat = encoder.outputFormat
-                    muxerTrack = muxer.addTrack(newFormat)
-                    muxer.start()
-                    muxerStarted = true
-                } else if (encOutIndex >= 0) {
-                    val encOutBuf = encoder.getOutputBuffer(encOutIndex)
-                    if (encOutBuf != null && bufferInfo.size > 0 && muxerStarted) {
-                        encOutBuf.position(bufferInfo.offset)
-                        encOutBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        muxer.writeSampleData(muxerTrack, encOutBuf, bufferInfo)
-                    }
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        sawOutputEOS = true
-                    }
-                    encoder.releaseOutputBuffer(encOutIndex, false)
+                drainEncoder()
+
+                if (madeProgress) {
+                    idleIterations = 0
+                } else {
+                    idleIterations++
                 }
             }
 

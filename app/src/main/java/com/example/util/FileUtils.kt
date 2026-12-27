@@ -274,4 +274,55 @@ object FileUtils {
             false
         }
     }
+
+    /**
+     * Copies the installed APK off the main thread before opening the share sheet.
+     */
+    suspend fun exportApkAsync(context: Context): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            val sourceApk = File(context.applicationInfo.sourceDir)
+            if (!sourceApk.exists()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    Toast.makeText(context, "APK file not found on device", Toast.LENGTH_SHORT).show()
+                }
+                return@withContext false
+            }
+
+            val targetDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: context.cacheDir
+            val version = AppConfig.getDisplayVersion(context)
+            val exportedApk = File(targetDir, "SmartVideoDownloader_v$version.apk")
+            sourceApk.copyTo(exportedApk, overwrite = true)
+
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                exportedApk
+            )
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM, apkUri)
+                putExtra(Intent.EXTRA_SUBJECT, "Smart Video Downloader APK")
+                putExtra(Intent.EXTRA_TEXT, "Here is the Smart Video Downloader installation APK (v$version)")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            val chooser = Intent.createChooser(shareIntent, "Export / Save APK via").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                context.startActivity(chooser)
+                Toast.makeText(context, "Exporting APK: ${exportedApk.name}", Toast.LENGTH_SHORT).show()
+            }
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                Toast.makeText(context, "Failed to export APK: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            }
+            false
+        }
+    }
 }

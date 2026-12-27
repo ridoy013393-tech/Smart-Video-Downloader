@@ -80,7 +80,8 @@ fun DownloadItemCard(
 ) {
     val status = liveProgress?.status ?: entity.status
     val downloadedBytes = liveProgress?.downloadedBytes ?: entity.downloadedBytes
-    val totalBytes = if ((liveProgress?.totalBytes ?: 0L) > 0) liveProgress!!.totalBytes else entity.totalBytes
+    val liveTotalBytes = liveProgress?.totalBytes ?: 0L
+    val totalBytes = if (liveTotalBytes > 0L) liveTotalBytes else entity.totalBytes
     val speed = liveProgress?.speedBytesPerSec ?: entity.speedBytesPerSec
     val eta = liveProgress?.remainingSeconds ?: entity.remainingSeconds
     val percent = liveProgress?.progressPercentage ?: if (totalBytes > 0) ((downloadedBytes * 100) / totalBytes).toInt() else 0
@@ -113,7 +114,8 @@ fun DownloadItemCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Schedule / Wi-Fi Active Badge (Compact)
-            val isScheduled = entity.scheduledTime != null && entity.scheduledTime > System.currentTimeMillis()
+            val scheduledAt = entity.scheduledTime
+            val isScheduled = scheduledAt != null && scheduledAt > System.currentTimeMillis()
             val isWifiWaiting = entity.resumeOnWifi
 
             if (isScheduled || isWifiWaiting) {
@@ -136,14 +138,14 @@ fun DownloadItemCard(
                         )
                         Text(
                             text = when {
-                                isScheduled && isWifiWaiting -> {
+                                isScheduled && isWifiWaiting && scheduledAt != null -> {
                                     val timeStr = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault())
-                                        .format(java.util.Date(entity.scheduledTime!!))
+                                        .format(java.util.Date(scheduledAt))
                                     "Scheduled $timeStr • Resumes on Wi-Fi"
                                 }
-                                isScheduled -> {
+                                isScheduled && scheduledAt != null -> {
                                     val timeStr = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault())
-                                        .format(java.util.Date(entity.scheduledTime!!))
+                                        .format(java.util.Date(scheduledAt))
                                     "Scheduled to resume at $timeStr"
                                 }
                                 else -> "Waiting for Wi-Fi connection"

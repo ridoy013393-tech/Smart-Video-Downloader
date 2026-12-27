@@ -116,133 +116,140 @@ class VideoDownloadWorker(
         try {
             val requestBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", CentralApiConfig.USER_AGENT)
                 .header("Accept-Encoding", "identity")
                 .header("Accept", "*/*")
+            CentralApiConfig.getPlatformHeaders(url, entity.originalVideoUrl).forEach { (k, v) ->
+                requestBuilder.header(k, v)
+            }
 
             if (currentDownloaded > 0) {
                 requestBuilder.header("Range", "bytes=$currentDownloaded-")
             }
 
-            val response = okHttpClient.newCall(requestBuilder.build()).execute()
-            if (!response.isSuccessful && response.code != 206) {
-                response.close()
-                val errorMsg = "Server error HTTP ${response.code}"
-                downloadDao.updateStatus(downloadId, DownloadStatus.FAILED, errorMsg)
-                notificationHelper.showFailedNotification(downloadId, title, errorMsg)
-                return@withContext Result.retry()
-            }
-
-            val body = response.body ?: throw IllegalStateException("Empty response body")
-            val contentLength = body.contentLength()
-            if (totalBytes <= 0L) {
-                totalBytes = if (response.code == 206) {
-                    val contentRange = response.header("Content-Range")
-                    val parsedTotal = contentRange?.substringAfterLast("/")?.trim()?.toLongOrNull()
-                    parsedTotal ?: (currentDownloaded + contentLength)
-                } else {
-                    contentLength
-                }
-                downloadDao.updateProgress(downloadId, currentDownloaded, totalBytes)
-            }
-
-            val readBufferSize = 128 * 1024
-            val writeBatchSize = 512 * 1024
-            val inputStream: InputStream = body.byteStream()
-            val randomAccessFile = RandomAccessFile(targetFile, "rw")
-            if (currentDownloaded > 0 && response.code == 206) {
-                randomAccessFile.seek(currentDownloaded)
-            } else {
-                randomAccessFile.seek(0)
-                currentDownloaded = 0L
-            }
-
-            val buffer = ByteArray(readBufferSize)
-            val stagingBuffer = ByteArray(writeBatchSize)
-            var stagedBytes = 0
-            var bytesRead: Int
-            var lastProgressTime = System.currentTimeMillis()
-            var speedTrackerStart = System.currentTimeMillis()
-            var speedTrackerBytes = 0L
-            var currentSpeed = 0L
-
-            try {
-                while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    // Cancellation or pause handling
-                    if (isStopped) {
-                        if (stagedBytes > 0) {
-                            randomAccessFile.write(stagingBuffer, 0, stagedBytes)
-                            stagedBytes = 0
-                        }
-                        throw CancellationException("WorkManager task was stopped or cancelled")
+            val publicPath: String = okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                val code = response.code
+                if (!response.isSuccessful && code != 206) {
+                    if (code == 416 && currentDownloaded > 0 && targetFile.exists()) {
+                        targetFile.delete()
+                        return@withContext Result.retry()
                     }
-
-                    if (stagedBytes + bytesRead > stagingBuffer.size) {
-                        if (stagedBytes > 0) {
-                            randomAccessFile.write(stagingBuffer, 0, stagedBytes)
-                            stagedBytes = 0
-                        }
-                        if (bytesRead >= stagingBuffer.size) {
-                            randomAccessFile.write(buffer, 0, bytesRead)
-                        } else {
-                            System.arraycopy(buffer, 0, stagingBuffer, 0, bytesRead)
-                            stagedBytes = bytesRead
-                        }
+                    val errorMsg = "Server error HTTP $code"
+                    downloadDao.updateStatus(downloadId, DownloadStatus.FAILED, errorMsg)
+                    notificationHelper.showFailedNotification(downloadId, title, errorMsg)
+                    return@withContext if (code in listOf(400, 401, 403, 404, 410)) {
+                        Result.failure(workDataOf("error" to errorMsg))
                     } else {
-                        System.arraycopy(buffer, 0, stagingBuffer, stagedBytes, bytesRead)
-                        stagedBytes += bytesRead
-                    }
-
-                    currentDownloaded += bytesRead
-                    speedTrackerBytes += bytesRead
-
-                    val now = System.currentTimeMillis()
-                    val speedDuration = now - speedTrackerStart
-                    if (speedDuration >= 400) {
-                        currentSpeed = (speedTrackerBytes * 1000L) / speedDuration
-                        speedTrackerStart = now
-                        speedTrackerBytes = 0L
-                    }
-
-                    // Update Progress every 500ms
-                    if (now - lastProgressTime >= 500) {
-                        lastProgressTime = now
-                        val percent = if (totalBytes > 0) ((currentDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
-
-                        // Report progress to WorkManager
-                        setProgress(
-                            workDataOf(
-                                KEY_DOWNLOAD_ID to downloadId,
-                                KEY_PROGRESS_PERCENT to percent,
-                                KEY_DOWNLOADED_BYTES to currentDownloaded,
-                                KEY_TOTAL_BYTES to totalBytes,
-                                KEY_SPEED_BYTES_PER_SEC to currentSpeed,
-                                KEY_STATUS to DownloadStatus.DOWNLOADING.name
-                            )
-                        )
-
-                        // Update Notification
-                        notificationHelper.showProgressNotification(
-                            downloadId = downloadId,
-                            title = title,
-                            progressPercent = percent,
-                            downloadedBytes = currentDownloaded,
-                            totalBytes = totalBytes,
-                            speedBytesPerSec = currentSpeed,
-                            status = DownloadStatus.DOWNLOADING
-                        )
+                        Result.retry()
                     }
                 }
 
-                if (stagedBytes > 0) {
-                    randomAccessFile.write(stagingBuffer, 0, stagedBytes)
-                    stagedBytes = 0
+                val body = response.body ?: throw IllegalStateException("Empty response body")
+                val contentLength = body.contentLength()
+                if (totalBytes <= 0L) {
+                    totalBytes = if (code == 206) {
+                        val contentRange = response.header("Content-Range")
+                        val parsedTotal = contentRange?.substringAfterLast("/")?.trim()?.toLongOrNull()
+                        parsedTotal ?: (currentDownloaded + contentLength)
+                    } else {
+                        contentLength
+                    }
+                    downloadDao.updateProgress(downloadId, currentDownloaded, totalBytes)
                 }
 
-                // Download completed
-                randomAccessFile.close()
-                inputStream.close()
-                response.close()
+                val readBufferSize = 128 * 1024
+                val writeBatchSize = 512 * 1024
+                body.byteStream().use { inputStream ->
+                    RandomAccessFile(targetFile, "rw").use { randomAccessFile ->
+                        if (currentDownloaded > 0 && code == 206) {
+                            randomAccessFile.seek(currentDownloaded)
+                        } else {
+                            randomAccessFile.setLength(0)
+                            randomAccessFile.seek(0)
+                            currentDownloaded = 0L
+                        }
+
+                        val buffer = ByteArray(readBufferSize)
+                        val stagingBuffer = ByteArray(writeBatchSize)
+                        var stagedBytes = 0
+                        var bytesRead: Int
+                        var lastProgressTime = System.currentTimeMillis()
+                        var speedTrackerStart = System.currentTimeMillis()
+                        var speedTrackerBytes = 0L
+                        var currentSpeed = 0L
+
+                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            // Cancellation or pause handling
+                            if (isStopped) {
+                                if (stagedBytes > 0) {
+                                    randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                                    stagedBytes = 0
+                                }
+                                throw CancellationException("WorkManager task was stopped or cancelled")
+                            }
+
+                            if (stagedBytes + bytesRead > stagingBuffer.size) {
+                                if (stagedBytes > 0) {
+                                    randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                                    stagedBytes = 0
+                                }
+                                if (bytesRead >= stagingBuffer.size) {
+                                    randomAccessFile.write(buffer, 0, bytesRead)
+                                } else {
+                                    System.arraycopy(buffer, 0, stagingBuffer, 0, bytesRead)
+                                    stagedBytes = bytesRead
+                                }
+                            } else {
+                                System.arraycopy(buffer, 0, stagingBuffer, stagedBytes, bytesRead)
+                                stagedBytes += bytesRead
+                            }
+
+                            currentDownloaded += bytesRead
+                            speedTrackerBytes += bytesRead
+
+                            val now = System.currentTimeMillis()
+                            val speedDuration = now - speedTrackerStart
+                            if (speedDuration >= 400) {
+                                currentSpeed = (speedTrackerBytes * 1000L) / speedDuration
+                                speedTrackerStart = now
+                                speedTrackerBytes = 0L
+                            }
+
+                            // Update Progress every 500ms
+                            if (now - lastProgressTime >= 500) {
+                                lastProgressTime = now
+                                val percent = if (totalBytes > 0) ((currentDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
+
+                                // Report progress to WorkManager
+                                setProgress(
+                                    workDataOf(
+                                        KEY_DOWNLOAD_ID to downloadId,
+                                        KEY_PROGRESS_PERCENT to percent,
+                                        KEY_DOWNLOADED_BYTES to currentDownloaded,
+                                        KEY_TOTAL_BYTES to totalBytes,
+                                        KEY_SPEED_BYTES_PER_SEC to currentSpeed,
+                                        KEY_STATUS to DownloadStatus.DOWNLOADING.name
+                                    )
+                                )
+
+                                // Update Notification
+                                notificationHelper.showProgressNotification(
+                                    downloadId = downloadId,
+                                    title = title,
+                                    progressPercent = percent,
+                                    downloadedBytes = currentDownloaded,
+                                    totalBytes = totalBytes,
+                                    speedBytesPerSec = currentSpeed,
+                                    status = DownloadStatus.DOWNLOADING
+                                )
+                            }
+                        }
+
+                        if (stagedBytes > 0) {
+                            randomAccessFile.write(stagingBuffer, 0, stagedBytes)
+                            stagedBytes = 0
+                        }
+                    }
+                }
 
                 // Finalize & save to MediaStore
                 val registration = MediaStoreHelper.saveAndRegisterMedia(
@@ -253,43 +260,38 @@ class VideoDownloadWorker(
                     extension = entity.format
                 )
 
-                val publicPath = if (registration.success && registration.publicFilePath.isNotBlank()) {
+                if (registration.success && registration.publicFilePath.isNotBlank()) {
                     registration.publicFilePath
                 } else {
                     targetFile.absolutePath
                 }
-
-                val completedEntity = entity.copy(
-                    id = downloadId,
-                    filePath = publicPath,
-                    downloadedBytes = currentDownloaded,
-                    totalBytes = if (totalBytes > 0) totalBytes else currentDownloaded,
-                    status = DownloadStatus.COMPLETED,
-                    completedAt = System.currentTimeMillis(),
-                    errorMessage = null
-                )
-                downloadDao.updateDownload(completedEntity)
-
-                notificationHelper.showCompletedNotification(
-                    downloadId = downloadId,
-                    title = title,
-                    filePath = publicPath,
-                    mimeType = if (entity.mediaType == MediaType.AUDIO) "audio/*" else "video/*"
-                )
-
-                return@withContext Result.success(
-                    workDataOf(
-                        KEY_DOWNLOAD_ID to downloadId,
-                        KEY_DESTINATION_PATH to publicPath,
-                        KEY_PROGRESS_PERCENT to 100
-                    )
-                )
-
-            } finally {
-                try { randomAccessFile.close() } catch (ignored: Exception) {}
-                try { inputStream.close() } catch (ignored: Exception) {}
-                try { response.close() } catch (ignored: Exception) {}
             }
+
+            val completedEntity = entity.copy(
+                id = downloadId,
+                filePath = publicPath,
+                downloadedBytes = currentDownloaded,
+                totalBytes = if (totalBytes > 0) totalBytes else currentDownloaded,
+                status = DownloadStatus.COMPLETED,
+                completedAt = System.currentTimeMillis(),
+                errorMessage = null
+            )
+            downloadDao.updateDownload(completedEntity)
+
+            notificationHelper.showCompletedNotification(
+                downloadId = downloadId,
+                title = title,
+                filePath = publicPath,
+                mimeType = if (entity.mediaType == MediaType.AUDIO) "audio/*" else "video/*"
+            )
+
+            return@withContext Result.success(
+                workDataOf(
+                    KEY_DOWNLOAD_ID to downloadId,
+                    KEY_DESTINATION_PATH to publicPath,
+                    KEY_PROGRESS_PERCENT to 100
+                )
+            )
 
         } catch (e: CancellationException) {
             // Task was paused or cancelled by user or system
