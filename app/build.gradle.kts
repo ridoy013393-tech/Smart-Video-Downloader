@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.videodownloader.svdapp"
     minSdk = 24
     targetSdk = 34
-    versionCode = 9
-    versionName = "1.4.4"
+    versionCode = 10
+    versionName = "1.4.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

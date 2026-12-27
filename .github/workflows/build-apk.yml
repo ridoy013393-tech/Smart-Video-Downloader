@@ -80,8 +80,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.4")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "9")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.5")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "10")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -108,13 +108,11 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Fixed disk-space double-counting bug that caused large-file retries/resumes to auto-fail
-            - Fixed false "network disconnected" pauses on transient server resets, EOFs, and Wi-Fi/cellular handoffs
-            - Fixed YouTube dual-stream HD downloads throwing away progress on retry & marking partial files complete
-            - Smart HTTP/1.1 adaptive chunk concurrency (6–8 sockets for YouTube, up to 16 for direct CDNs) with 2-pass chunk recovery
-            - Fixed 50m/1h/2h video duration display bug (e.g., 3600s showing as 00:03)
-            - Proper cleanup of temp & chunk files on cancel/delete (prevents storage leaks)
-            - Brand-new custom glowing adaptive app launcher logo
+            - Fixed in-app GitHub auto-updater missing new releases on mobile carrier IPs (rate-limit-free Atom feed + 302 redirect fallbacks)
+            - Removed stale 5-minute check cooldown so new GitHub releases show up quickly when opening the app
+            - Added clear status Toast feedback when checking for updates manually
+            - Fixed stale Firebase v1.0.0 fallback overriding valid GitHub releases
+            - Includes all v1.4.4 large-file download fixes and custom glowing app logo
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

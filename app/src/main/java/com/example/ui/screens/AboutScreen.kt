@@ -234,7 +234,7 @@ fun AboutScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("about_check_updates_button")
                     ) {
                         when (updateState) {

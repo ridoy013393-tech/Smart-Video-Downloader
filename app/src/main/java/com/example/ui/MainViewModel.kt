@@ -1109,49 +1109,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // GitHub & Server In-App Update Engine Methods
     // ==========================================
 
+    private var isCheckingUpdates = false
+
     fun checkForUpdatesOnForeground() {
         val now = System.currentTimeMillis()
-        // Avoid spamming GitHub API rate limits (re-check silently at most once every 5 minutes)
-        if (now - lastUpdateCheckTimeMs < 5 * 60 * 1000L) return
+        // Re-check silently at most once every 30s after a successful check (retries immediately if last check failed)
+        if (lastUpdateCheckTimeMs > 0L && now - lastUpdateCheckTimeMs < 30 * 1000L) return
         checkForUpdates(silent = true)
     }
 
     fun checkForUpdates(silent: Boolean = false) {
-        lastUpdateCheckTimeMs = System.currentTimeMillis()
+        if (isCheckingUpdates) return
+        isCheckingUpdates = true
         viewModelScope.launch {
             if (!silent) {
                 _updateCheckState.value = UpdateCheckState.Checking
             }
-            updateRepo.fetchUpdateInfo().fold(
-                onSuccess = { updateInfo ->
-                    val isAvailable = updateRepo.isUpdateAvailable(updateInfo)
-                    if (isAvailable) {
-                        _availableUpdateInfo.value = updateInfo
-                        _updateCheckState.value = UpdateCheckState.UpdateAvailable(updateInfo)
-                        _isUpdateBannerVisible.value = true
+            try {
+                updateRepo.fetchUpdateInfo().fold(
+                    onSuccess = { updateInfo ->
+                        lastUpdateCheckTimeMs = System.currentTimeMillis()
+                        val isAvailable = updateRepo.isUpdateAvailable(updateInfo)
+                        if (isAvailable) {
+                            _availableUpdateInfo.value = updateInfo
+                            _updateCheckState.value = UpdateCheckState.UpdateAvailable(updateInfo)
+                            _isUpdateBannerVisible.value = true
 
-                        val versionKey = "${updateInfo.latestVersionName}_${updateInfo.latestVersionCode}"
-                        if (!silent || lastAutoPromptedVersion != versionKey) {
-                            lastAutoPromptedVersion = versionKey
-                            _isUpdateDialogVisible.value = true
+                            val versionKey = "${updateInfo.latestVersionName}_${updateInfo.latestVersionCode}"
+                            if (!silent || lastAutoPromptedVersion != versionKey) {
+                                lastAutoPromptedVersion = versionKey
+                                _isUpdateDialogVisible.value = true
+                            }
+                        } else {
+                            val currentVer = com.example.util.AppConfig.getDisplayVersion(app)
+                            _availableUpdateInfo.value = null
+                            _updateCheckState.value = UpdateCheckState.LatestVersionInstalled(currentVer)
+                            _isUpdateBannerVisible.value = false
+                            if (silent) {
+                                _isUpdateDialogVisible.value = false
+                            } else {
+                                android.widget.Toast.makeText(
+                                    app,
+                                    "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v$currentVer)",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
-                    } else {
-                        val currentVer = com.example.util.AppConfig.getDisplayVersion(app)
-                        _updateCheckState.value = UpdateCheckState.LatestVersionInstalled(currentVer)
-                        _isUpdateBannerVisible.value = false
-                        if (silent) {
-                            _isUpdateDialogVisible.value = false
+                    },
+                    onFailure = { error ->
+                        // Allow immediate retry on next foreground resume
+                        lastUpdateCheckTimeMs = 0L
+                        if (!silent) {
+                            val msg = error.localizedMessage ?: "আপডেট চেক করা যায়নি"
+                            _updateCheckState.value = UpdateCheckState.Error(msg)
+                            android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
-                },
-                onFailure = { error ->
-                    if (!silent) {
-                        _updateCheckState.value = UpdateCheckState.Error(
-                            error.localizedMessage ?: "Failed to check for updates"
-                        )
-                    }
-                }
-            )
+                )
+            } finally {
+                isCheckingUpdates = false
+            }
         }
     }
 

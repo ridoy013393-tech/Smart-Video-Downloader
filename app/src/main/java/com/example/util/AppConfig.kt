@@ -21,8 +21,8 @@ object AppConfig {
     const val DEVELOPER_EMAIL = "mehedi0169019@gmail.com"
 
     // Central App Version & Build info (keep synced with app/build.gradle.kts)
-    const val APP_VERSION = "1.4.4"
-    const val BUILD_NUMBER = "9"
+    const val APP_VERSION = "1.4.5"
+    const val BUILD_NUMBER = "10"
 
     const val APP_DESCRIPTION =
         "Smart Video Downloader is a modern and easy-to-use video downloading application designed to provide a simple, fast and convenient downloading experience."
@@ -39,6 +39,7 @@ object AppConfig {
     const val GITHUB_REPO_NAME = "Smart-Video-Downloader"
     const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
     const val GITHUB_RELEASES_PAGE_URL = "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
+    const val GITHUB_RELEASES_ATOM_URL = "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases.atom"
 
     // Firebase Update System Configuration (Fallback / Remote Overrides)
     const val FIREBASE_DATABASE_URL = "https://emergency-services-bc51e-default-rtdb.firebaseio.com"

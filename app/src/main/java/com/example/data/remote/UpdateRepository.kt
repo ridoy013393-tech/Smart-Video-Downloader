@@ -31,10 +31,19 @@ class UpdateRepository(
     private val context: Context,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 ) {
+    private val noRedirectClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     companion object {
         private const val TAG = "UpdateRepository"
     }
@@ -45,11 +54,13 @@ class UpdateRepository(
      * so pushing a new release to GitHub automatically notifies installed users.
      */
     suspend fun fetchUpdateInfo(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
-        val githubResult = runCatching { fetchGitHubReleaseUpdate() }
+        val githubResult = runCatching { fetchBestGitHubRelease() }
         val firebaseResult = runCatching { fetchFirebaseUpdate() }
 
         val githubInfo = githubResult.getOrNull()
-        val firebaseInfo = firebaseResult.getOrNull()
+        val firebaseInfo = firebaseResult.getOrNull()?.takeIf {
+            isSafeHttpsUrl(it.apkDownloadUrl) || isSafeHttpsUrl(it.releasePageUrl)
+        }
 
         val selected = when {
             githubInfo != null && firebaseInfo != null -> {
@@ -71,8 +82,45 @@ class UpdateRepository(
         } else {
             val cause = githubResult.exceptionOrNull() ?: firebaseResult.exceptionOrNull()
             Log.e(TAG, "Failed checking GitHub & Firebase updates", cause)
-            Result.failure(cause ?: Exception("Could not reach GitHub or update server"))
+            Result.failure(cause ?: Exception("GitHub থেকে আপডেট তথ্য পাওয়া যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।"))
         }
+    }
+
+    /**
+     * Checks GitHub using 3 independent methods so mobile carrier IP rate limits on api.github.com
+     * can never hide a new release:
+     * 1. GitHub REST API (/releases/latest)
+     * 2. GitHub Releases Atom feed (/releases.atom) — no REST rate limit
+     * 3. GitHub latest release 302 redirect (/releases/latest) — no REST rate limit
+     */
+    private fun fetchBestGitHubRelease(): AppUpdateInfo {
+        val errors = mutableListOf<Throwable>()
+
+        // 1. Primary: GitHub REST API
+        runCatching { fetchGitHubReleaseUpdate() }
+            .onSuccess { return it }
+            .onFailure {
+                Log.w(TAG, "GitHub REST API failed, trying Atom feed fallback", it)
+                errors.add(it)
+            }
+
+        // 2. Rate-limit-free Fallback A: GitHub Releases Atom Feed (includes release notes & Build code)
+        runCatching { fetchGitHubAtomRelease() }
+            .onSuccess { return it }
+            .onFailure {
+                Log.w(TAG, "GitHub Atom feed failed, trying 302 redirect fallback", it)
+                errors.add(it)
+            }
+
+        // 3. Rate-limit-free Fallback B: HTTP 302 redirect from /releases/latest -> /releases/tag/vX.Y.Z
+        runCatching { fetchGitHubRedirectRelease() }
+            .onSuccess { return it }
+            .onFailure {
+                Log.w(TAG, "GitHub redirect fallback failed", it)
+                errors.add(it)
+            }
+
+        throw errors.firstOrNull() ?: Exception("Could not reach GitHub Releases")
     }
 
     /**
@@ -83,9 +131,11 @@ class UpdateRepository(
             url = AppConfig.GITHUB_LATEST_RELEASE_API,
             headers = mapOf(
                 "Accept" to "application/vnd.github+json",
-                "User-Agent" to "SmartVideoDownloader-Updater"
+                "User-Agent" to "SmartVideoDownloader-Updater",
+                "Cache-Control" to "no-cache",
+                "Pragma" to "no-cache"
             )
-        ) ?: throw Exception("Could not reach GitHub Releases")
+        ) ?: throw Exception("Could not reach GitHub Releases API")
 
         val json = JSONObject(bodyString)
         if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
@@ -117,12 +167,17 @@ class UpdateRepository(
             }
         }
 
-        // Extract optional embedded versionCode marker: <!-- versionCode: 7 -->
+        // Extract optional embedded versionCode marker: <!-- versionCode: 9 --> or (Build 9)
         val parsedBuildCode = Regex("""versionCode\s*:\s*(\d+)""", RegexOption.IGNORE_CASE)
             .find(bodyMarkdown)
             ?.groupValues
             ?.getOrNull(1)
             ?.toIntOrNull()
+            ?: Regex("""Build\s+(\d+)""", RegexOption.IGNORE_CASE)
+                .find(bodyMarkdown)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
             ?: 0
 
         val notesList = bodyMarkdown
@@ -155,6 +210,111 @@ class UpdateRepository(
             laterButtonText = "পরে",
             releaseNotesList = notesList,
             releasePageUrl = htmlUrl,
+            sourceLabel = "GitHub Release"
+        )
+    }
+
+    /**
+     * Rate-limit-free fallback using GitHub's public Atom release feed.
+     */
+    private fun fetchGitHubAtomRelease(): AppUpdateInfo {
+        val xml = fetchHttpString(
+            url = AppConfig.GITHUB_RELEASES_ATOM_URL,
+            headers = mapOf(
+                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+                "Cache-Control" to "no-cache",
+                "Pragma" to "no-cache"
+            )
+        ) ?: throw Exception("GitHub Atom feed unavailable")
+
+        val entry = Regex("""<entry>([\s\S]*?)</entry>""", RegexOption.IGNORE_CASE)
+            .find(xml)?.groupValues?.getOrNull(1)
+            ?: throw Exception("No release entries in GitHub Atom feed")
+
+        val tagUrl = Regex("""href="(https://github\.com/[^"]+/releases/tag/([^"]+))"""")
+            .find(entry)
+        val releasePageUrl = tagUrl?.groupValues?.getOrNull(1)?.trim()
+            ?: AppConfig.GITHUB_RELEASES_PAGE_URL
+        val rawTag = tagUrl?.groupValues?.getOrNull(2)?.trim()
+            ?: throw Exception("Release tag missing in Atom feed")
+
+        val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
+        if (versionName.isBlank()) throw Exception("Empty version in Atom feed")
+
+        val decodedContent = Regex("""<content[^>]*>([\s\S]*?)</content>""", RegexOption.IGNORE_CASE)
+            .find(entry)?.groupValues?.getOrNull(1).orEmpty()
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+
+        val parsedBuildCode = Regex("""Build\s+(\d+)""", RegexOption.IGNORE_CASE)
+            .find(decodedContent)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
+        val notesList = Regex("""<li[^>]*>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE)
+            .findAll(decodedContent)
+            .map { it.groupValues[1].replace(Regex("<[^>]+>"), "").trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+
+        val formattedNotes = notesList.joinToString("\n") { "• $it" }
+        val directApkUrl = "https://github.com/${AppConfig.GITHUB_REPO_OWNER}/${AppConfig.GITHUB_REPO_NAME}/releases/download/$rawTag/SmartVideoDownloader-v$versionName.apk"
+
+        return AppUpdateInfo(
+            latestVersionCode = parsedBuildCode,
+            latestVersionName = versionName,
+            apkDownloadUrl = directApkUrl,
+            releaseNotes = formattedNotes,
+            isForceUpdate = false,
+            updateTitle = "নতুন আপডেট চলে আসছে!",
+            updateMessage = "GitHub-এ নতুন ভার্সন v$versionName পাওয়া গেছে। পুরোনো অ্যাপ আনইনস্টল না করেই সরাসরি আপডেট করতে পারবেন।",
+            updateButtonText = "GitHub থেকে ডাউনলোড করুন",
+            laterButtonText = "পরে",
+            releaseNotesList = notesList,
+            releasePageUrl = releasePageUrl,
+            sourceLabel = "GitHub Release"
+        )
+    }
+
+    /**
+     * Rate-limit-free fallback inspecting the 302 redirect on /releases/latest.
+     */
+    private fun fetchGitHubRedirectRelease(): AppUpdateInfo {
+        val request = Request.Builder()
+            .url(AppConfig.GITHUB_RELEASES_PAGE_URL)
+            .head()
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+            .header("Cache-Control", "no-cache")
+            .build()
+
+        val location = noRedirectClient.newCall(request).execute().use { resp ->
+            resp.header("Location")?.trim().orEmpty()
+        }
+
+        if (!location.contains("/releases/tag/", ignoreCase = true)) {
+            throw Exception("GitHub latest redirect did not contain a release tag")
+        }
+
+        val rawTag = location.substringAfterLast("/releases/tag/").substringBefore("?").substringBefore("#").trim()
+        val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
+        if (versionName.isBlank()) throw Exception("Empty release tag from redirect")
+
+        val releasePageUrl = if (location.startsWith("https://")) location else "https://github.com$location"
+        val directApkUrl = "https://github.com/${AppConfig.GITHUB_REPO_OWNER}/${AppConfig.GITHUB_REPO_NAME}/releases/download/$rawTag/SmartVideoDownloader-v$versionName.apk"
+
+        return AppUpdateInfo(
+            latestVersionCode = 0,
+            latestVersionName = versionName,
+            apkDownloadUrl = directApkUrl,
+            releaseNotes = "• GitHub-এ নতুন ভার্সন v$versionName প্রকাশিত হয়েছে।",
+            isForceUpdate = false,
+            updateTitle = "নতুন আপডেট চলে আসছে!",
+            updateMessage = "GitHub-এ নতুন ভার্সন v$versionName পাওয়া গেছে। পুরোনো অ্যাপ আনইনস্টল না করেই সরাসরি আপডেট করতে পারবেন।",
+            updateButtonText = "GitHub থেকে ডাউনলোড করুন",
+            laterButtonText = "পরে",
+            releaseNotesList = listOf("GitHub-এ নতুন ভার্সন v$versionName প্রকাশিত হয়েছে।"),
+            releasePageUrl = releasePageUrl,
             sourceLabel = "GitHub Release"
         )
     }
