@@ -647,12 +647,12 @@ object AdaptiveVideoParser {
     }
 
     private fun formatDurationSeconds(rawSeconds: Long): String {
-        // Accurately convert millisecond timestamps to seconds
-        val seconds = when {
-            rawSeconds > 1000 && rawSeconds % 1000 == 0L -> rawSeconds / 1000
-            rawSeconds > 360000 -> rawSeconds / 1000
-            rawSeconds in 3000..7200000 && (rawSeconds % 100 == 0L || rawSeconds % 1000 in 0..50 || rawSeconds % 1000 in 950..999) -> rawSeconds / 1000
-            else -> rawSeconds
+        // Only treat value as milliseconds when larger than 24 hours of seconds (86,400)
+        // so valid long-video durations like 3600s (1 hr) or 7200s (2 hr) are never corrupted.
+        val seconds = if (rawSeconds > 86_400L) {
+            rawSeconds / 1000L
+        } else {
+            rawSeconds
         }
         val hrs = seconds / 3600
         val mins = (seconds % 3600) / 60

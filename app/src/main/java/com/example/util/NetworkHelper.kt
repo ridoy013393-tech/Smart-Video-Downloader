@@ -131,7 +131,8 @@ object NetworkHelper {
             }
 
             override fun onLost(network: Network) {
-                trySend(NetworkStateInfo(isConnected = false, type = NetworkConnectionType.NONE, hasInternet = false))
+                val current = getCurrentNetworkState(context)
+                trySend(current)
             }
 
             override fun onCapabilitiesChanged(

@@ -791,7 +791,7 @@ object MediaMuxerHelper {
             destination.parentFile?.mkdirs()
             FileInputStream(source).use { input ->
                 FileOutputStream(destination).use { output ->
-                    input.copyTo(output, bufferSize = 256 * 1024)
+                    input.copyTo(output, bufferSize = 1024 * 1024)
                 }
             }
             destination.exists() && destination.length() > 0

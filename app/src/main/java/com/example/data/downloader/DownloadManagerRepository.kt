@@ -83,7 +83,7 @@ class DownloadManagerRepository(
             }
         )
         .connectionPool(ConnectionPool(96, 5, TimeUnit.MINUTES))
-        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .protocols(listOf(Protocol.HTTP_1_1))
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -102,6 +102,8 @@ class DownloadManagerRepository(
 
     // Track downloads automatically paused due to network switches/loss
     private val autoPausedByNetwork = ConcurrentHashMap.newKeySet<Long>()
+    @Volatile
+    private var networkLossDebounceJob: Job? = null
 
     // Live progress state flow for UI speed and percentage
     private val _liveProgress = MutableStateFlow<Map<Long, DownloadProgressInfo>>(emptyMap())
@@ -190,23 +192,35 @@ class DownloadManagerRepository(
         val isNetworkAllowed = hasInternet && (!wifiOnly || state.type == NetworkConnectionType.WIFI)
 
         if (!isNetworkAllowed) {
-            // Auto-pause active downloads
-            val activeIds = activeJobs.keys.toList()
-            if (activeIds.isNotEmpty()) {
-                val reason = if (!hasInternet) {
-                    "ইন্টারনেট বিচ্ছিন্ন হয়েছে (অটো পজ)"
-                } else {
-                    "Wi-Fi সংযোগ প্রয়োজন (Wi-Fi Only সক্রিয়)"
-                }
-                for (id in activeIds) {
-                    autoPausedByNetwork.add(id)
-                    pauseDownloadInternal(id, reason)
-                }
-                if (userSettings.notificationsEnabled.value) {
-                    notificationHelper.showNetworkLostNotification()
+            // Debounce brief Wi-Fi/tower handoffs so active multi-GB downloads don't pause unnecessarily
+            networkLossDebounceJob?.cancel()
+            networkLossDebounceJob = scope.launch {
+                delay(2500L)
+                val rechecked = NetworkHelper.getCurrentNetworkState(context)
+                val stillDisallowed = !rechecked.hasInternet ||
+                    rechecked.type == NetworkConnectionType.NONE ||
+                    (userSettings.wifiOnly.value && rechecked.type != NetworkConnectionType.WIFI)
+                if (!stillDisallowed) return@launch
+
+                val activeIds = activeJobs.keys.toList()
+                if (activeIds.isNotEmpty()) {
+                    val reason = if (!rechecked.hasInternet || rechecked.type == NetworkConnectionType.NONE) {
+                        "ইন্টারনেট বিচ্ছিন্ন হয়েছে (অটো পজ)"
+                    } else {
+                        "Wi-Fi সংযোগ প্রয়োজন (Wi-Fi Only সক্রিয়)"
+                    }
+                    for (id in activeIds) {
+                        autoPausedByNetwork.add(id)
+                        pauseDownloadInternal(id, reason)
+                    }
+                    if (userSettings.notificationsEnabled.value) {
+                        notificationHelper.showNetworkLostNotification()
+                    }
                 }
             }
         } else {
+            networkLossDebounceJob?.cancel()
+            networkLossDebounceJob = null
             // Network restored or Wi-Fi connected! Auto-resume previously paused / interrupted downloads
             var resumedAny = false
 
@@ -633,15 +647,16 @@ class DownloadManagerRepository(
                 return@withContext
 
             } catch (e: Exception) {
-                val isNetworkLoss = !NetworkHelper.isNetworkAvailable(context) || isNetworkRelatedException(e)
-
-                // If network was completely lost mid-download and autoRetry is on, auto-pause with recovery state
+                val isTrueOffline = !NetworkHelper.isNetworkAvailable(context) || isOfflineNetworkException(e)
                 val isUrlExpired = e is SmartMultiThreadDownloader.UrlExpiredException
-                if (isNetworkLoss && userSettings.autoRetryOnNetwork.value && !isUrlExpired) {
+
+                // Pause only when the device is ACTUALLY offline (never on transient server EOF/reset/timeout)
+                if (isTrueOffline && !NetworkHelper.isNetworkAvailable(context) && userSettings.autoRetryOnNetwork.value && !isUrlExpired) {
                     autoPausedByNetwork.add(downloadId)
                     val pauseMsg = "ইন্টারনেট বিচ্ছিন্ন হয়েছে। সংযোগ ফিরে এলে স্বয়ংক্রিয়ভাবে পুনরায় শুরু হবে..."
+                    val savedBytes = getAccurateProgressBytes(targetFile, currentEntity.totalBytes, downloadedBytes)
+                    downloadDao.updateProgress(downloadId, savedBytes, currentEntity.totalBytes)
                     downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED, pauseMsg)
-                    val savedBytes = if (targetFile.exists()) targetFile.length() else downloadedBytes
                     updateLiveProgress(
                         DownloadProgressInfo(
                             id = downloadId,
@@ -658,17 +673,14 @@ class DownloadManagerRepository(
                         notificationHelper.showNetworkLostNotification()
                     }
                     return@withContext
-                } else if (attempt < maxRetries && coroutineContext.isActive && NetworkHelper.isNetworkAvailable(context)) {
-                    // Update UI with transient retry status while keeping completed chunks intact
+                } else if (attempt < maxRetries && coroutineContext.isActive) {
+                    // Transient server error, chunk EOF, timeout, or expired link -> retry seamlessly from .chunks bitmap
+                    val savedBytes = getAccurateProgressBytes(targetFile, currentEntity.totalBytes, downloadedBytes)
                     val retryMsg = if (isUrlExpired) {
-                        "লিংক রিফ্রেশ করে বাকি অংশ ডাউনলোড হচ্ছে (Attempt $attempt/$maxRetries)..."
+                        "লিংক রিফ্রেশ করে বাকি অংশ ডাউনলোড হচ্ছে (চেষ্টা $attempt/$maxRetries)..."
                     } else {
-                        "সংযোগ বিঘ্নিত হয়েছে। বাকি অংশ থেকে পুনরায় শুরু হচ্ছে (Attempt $attempt/$maxRetries)..."
+                        "সংযোগ পুনরুদ্ধার করা হচ্ছে, বাকি অংশ থেকে চলছে (চেষ্টা $attempt/$maxRetries)..."
                     }
-                    val savedBytes = max(
-                        downloadedBytes,
-                        smartDownloader.getVerifiedCompletedBytes(targetFile, currentEntity.totalBytes)
-                    )
                     updateLiveProgress(
                         DownloadProgressInfo(
                             id = downloadId,
@@ -681,13 +693,15 @@ class DownloadManagerRepository(
                             errorMessage = retryMsg
                         )
                     )
-                    currentEntity = refreshStreamUrlsIfNeeded(currentEntity)
+                    if (isUrlExpired || attempt >= 2) {
+                        currentEntity = refreshStreamUrlsIfNeeded(currentEntity)
+                    }
                     downloadedBytes = savedBytes
-                    delay((1200L * attempt).coerceAtMost(6000L)) // Progressive backoff
+                    delay((1200L * attempt).coerceAtMost(6000L))
                 } else {
                     val errorMsg = when {
                         !NetworkHelper.isNetworkAvailable(context) -> "ইন্টারনেট সংযোগ বিচ্ছিন্ন হয়েছে।"
-                        e is SocketTimeoutException -> "ডাউনলোড সংযোগ টাইমআউট হয়েছে। সার্ভার সাড়া দেয়নি।"
+                        e is SocketTimeoutException -> "ডাউনলোড সংযোগ টাইমআউট হয়েছে। আবার চেষ্টা করলে বাকি অংশ থেকে শুরু হবে।"
                         e is SmartMultiThreadDownloader.UrlExpiredException || e.message?.contains("403") == true ->
                             "সার্ভার স্ট্রিম লিংক মেয়াদোত্তীর্ণ বা ব্লক করেছে (HTTP 403)। আবার চেষ্টা করুন।"
                         else -> "ডাউনলোড ব্যর্থ হয়েছে: ${e.localizedMessage ?: "অজানা সমস্যা"}"
@@ -711,8 +725,10 @@ class DownloadManagerRepository(
         targetFile: File
     ) = withContext(Dispatchers.IO) {
         val parentDir = targetFile.parentFile ?: FileUtils.getDownloadDirectory(context)
-        val tempVideo = File(parentDir, "v_tmp_${downloadId}_${System.currentTimeMillis()}.mp4")
-        val tempAudio = File(parentDir, "a_tmp_${downloadId}_${System.currentTimeMillis()}.m4a")
+        // Deterministic filenames allow retries/resumes to reuse .chunks bitmaps with zero lost progress!
+        val tempVideo = File(parentDir, "v_tmp_${downloadId}.mp4")
+        val tempAudio = File(parentDir, "a_tmp_${downloadId}.m4a")
+        var streamsCompleted = false
 
         try {
             downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING, null)
@@ -722,6 +738,11 @@ class DownloadManagerRepository(
             val videoProbe = smartDownloader.probeServer(entity.downloadUrl, entity.originalVideoUrl)
             val audioProbe = smartDownloader.probeServer(audioUrl, entity.originalVideoUrl)
             val estimatedTotalBytes = videoProbe.totalLength + audioProbe.totalLength
+
+            // Persist total size so retry UI reports accurate progress
+            if (estimatedTotalBytes > 0L && entity.totalBytes != estimatedTotalBytes) {
+                downloadDao.updateProgress(downloadId, smartDownloader.getAnyCompletedBytes(tempVideo, videoProbe.totalLength), estimatedTotalBytes)
+            }
 
             val videoBytesDownloaded = AtomicLong(0L)
             val audioBytesDownloaded = AtomicLong(0L)
@@ -773,13 +794,14 @@ class DownloadManagerRepository(
                             downloadedBytes = currentTotal,
                             totalBytes = estimatedTotalBytes,
                             speedBytesPerSec = currentSpeed,
+                            remainingSeconds = if (currentSpeed > 0 && estimatedTotalBytes > currentTotal) (estimatedTotalBytes - currentTotal) / currentSpeed else 0L,
                             status = DownloadStatus.DOWNLOADING
                         )
                     }
                 }
             }
 
-            // Concurrently download Video Stream and Audio Stream
+            // Concurrently download Video Stream and Audio Stream using resilient chunk/stream engine
             coroutineScope {
                 val videoDeferred = async {
                     downloadStreamAccelerated(
@@ -787,22 +809,22 @@ class DownloadManagerRepository(
                         targetFile = tempVideo,
                         probe = videoProbe,
                         originalPlatformUrl = entity.originalVideoUrl
-                    ) { bytesRead ->
-                        videoBytesDownloaded.addAndGet(bytesRead.toLong())
-                        speedCalc.addBytes(bytesRead.toLong())
+                    ) { currentAbsolute, delta ->
+                        videoBytesDownloaded.set(currentAbsolute)
+                        if (delta > 0) speedCalc.addBytes(delta.toLong())
                         updateProgressCallback()
                     }
                 }
 
                 val audioDeferred = async {
-                    // Audio stream is small (typically 2-4 MB) - download directly with single stream to prevent socket contention
-                    downloadStreamDirectly(
+                    downloadStreamAccelerated(
                         url = audioProbe.effectiveUrl,
                         targetFile = tempAudio,
+                        probe = audioProbe,
                         originalPlatformUrl = entity.originalVideoUrl
-                    ) { bytesRead ->
-                        audioBytesDownloaded.addAndGet(bytesRead.toLong())
-                        speedCalc.addBytes(bytesRead.toLong())
+                    ) { currentAbsolute, delta ->
+                        audioBytesDownloaded.set(currentAbsolute)
+                        if (delta > 0) speedCalc.addBytes(delta.toLong())
                         updateProgressCallback()
                     }
                 }
@@ -810,6 +832,8 @@ class DownloadManagerRepository(
                 videoDeferred.await()
                 audioDeferred.await()
             }
+
+            streamsCompleted = true
 
             // Muxing Phase: Merging Video + Audio
             updateLiveProgress(
@@ -827,7 +851,6 @@ class DownloadManagerRepository(
 
             val muxSuccess = MediaMuxerHelper.muxVideoAndAudio(tempVideo, tempAudio, targetFile)
             if (!muxSuccess) {
-                // If muxing fails (e.g. format incompatibility), fallback to keeping the downloaded video file directly!
                 if (tempVideo.exists() && tempVideo.length() > 0) {
                     if (targetFile.exists()) targetFile.delete()
                     tempVideo.copyTo(targetFile, overwrite = true)
@@ -845,21 +868,15 @@ class DownloadManagerRepository(
             if (userSettings.notificationsEnabled.value) {
                 notificationHelper.cancelNotification(downloadId)
             }
-        } catch (e: Exception) {
-            // Check if target file or temp video was already downloaded
-            if (targetFile.exists() && targetFile.length() > 0) {
-                finalizeDownloadCompletion(downloadId, entity, targetFile, targetFile.length())
-            } else if (tempVideo.exists() && tempVideo.length() > 0) {
-                if (targetFile.exists()) targetFile.delete()
-                tempVideo.copyTo(targetFile, overwrite = true)
-                finalizeDownloadCompletion(downloadId, entity, targetFile, targetFile.length())
-            } else {
-                // Rethrow so executeOptimizedDownload falls back to single-stream pipeline
-                throw e
-            }
+            throw e
         } finally {
-            if (tempVideo.exists()) tempVideo.delete()
-            if (tempAudio.exists()) tempAudio.delete()
+            // Only remove reusable temp files & bitmaps after full completion; preserve them on pause/retry!
+            if (streamsCompleted) {
+                smartDownloader.clearChunkState(tempVideo)
+                smartDownloader.clearChunkState(tempAudio)
+                if (tempVideo.exists()) tempVideo.delete()
+                if (tempAudio.exists()) tempAudio.delete()
+            }
         }
     }
 
@@ -868,15 +885,14 @@ class DownloadManagerRepository(
         targetFile: File,
         probe: SmartMultiThreadDownloader.ProbeResult,
         originalPlatformUrl: String? = null,
-        onBytesRead: (Int) -> Unit
+        onBytesUpdate: (currentAbsolute: Long, delta: Int) -> Unit
     ) = withContext(Dispatchers.IO) {
         val totalBytes = probe.totalLength
         val supportsRange = probe.supportsRange
+        var lastReported = 0L
 
-        // Multi-threaded parallel chunking with Range support (>= 256KB)
         if (supportsRange && totalBytes > 256 * 1024L && userSettings.downloadAcceleration.value) {
             try {
-                var lastProgress = 0L
                 smartDownloader.downloadParallel(
                     url = url,
                     targetFile = targetFile,
@@ -885,23 +901,53 @@ class DownloadManagerRepository(
                     originalPlatformUrl = originalPlatformUrl,
                     preferCleanHeaders = probe.preferCleanHeaders
                 ) { metrics ->
-                    val delta = (metrics.downloadedBytes - lastProgress).coerceAtLeast(0L)
-                    if (delta > 0) {
-                        lastProgress = metrics.downloadedBytes
-                        onBytesRead(delta.toInt())
-                    }
+                    val delta = (metrics.downloadedBytes - lastReported).coerceAtLeast(0L)
+                    lastReported = max(lastReported, metrics.downloadedBytes)
+                    onBytesUpdate(metrics.downloadedBytes, delta.toInt())
                 }
                 return@withContext
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Fallback to direct continuous stream below
+            } catch (e: SmartMultiThreadDownloader.InsufficientStorageException) {
+                throw e
+            } catch (e: SmartMultiThreadDownloader.UrlExpiredException) {
+                throw e
+            } catch (e: SmartMultiThreadDownloader.RangeNotSupportedException) {
+                // Only fall back to continuous stream when server genuinely ignores Range headers
+                val verifiedOffset = smartDownloader.getVerifiedCompletedBytes(targetFile, totalBytes)
+                lastReported = verifiedOffset
+                smartDownloader.downloadContinuousStream(
+                    url = url,
+                    targetFile = targetFile,
+                    initialOffset = verifiedOffset,
+                    totalBytes = totalBytes,
+                    supportsRange = false,
+                    originalPlatformUrl = originalPlatformUrl,
+                    preferCleanHeaders = probe.preferCleanHeaders
+                ) { metrics ->
+                    val delta = (metrics.downloadedBytes - lastReported).coerceAtLeast(0L)
+                    lastReported = max(lastReported, metrics.downloadedBytes)
+                    onBytesUpdate(metrics.downloadedBytes, delta.toInt())
+                }
+                return@withContext
             }
         }
 
-        // Direct Stream Fallback with high-throughput staged flash I/O
-        downloadStreamDirectly(url, targetFile, originalPlatformUrl) { bytesRead ->
-            onBytesRead(bytesRead)
+        // Direct HTTP/1.1 continuous stream with Range resume & completeness check
+        val resumeOffset = if (supportsRange && targetFile.exists()) targetFile.length() else 0L
+        lastReported = resumeOffset
+        smartDownloader.downloadContinuousStream(
+            url = url,
+            targetFile = targetFile,
+            initialOffset = resumeOffset,
+            totalBytes = totalBytes,
+            supportsRange = supportsRange,
+            originalPlatformUrl = originalPlatformUrl,
+            preferCleanHeaders = probe.preferCleanHeaders
+        ) { metrics ->
+            val delta = (metrics.downloadedBytes - lastReported).coerceAtLeast(0L)
+            lastReported = max(lastReported, metrics.downloadedBytes)
+            onBytesUpdate(metrics.downloadedBytes, delta.toInt())
         }
     }
 
@@ -1399,10 +1445,7 @@ class DownloadManagerRepository(
         scope.launch {
             val entity = downloadDao.getDownloadByIdOnce(downloadId)
             if (entity != null) {
-                if (deleteFile && !entity.filePath.isNullOrBlank()) {
-                    val file = File(entity.filePath)
-                    if (file.exists()) file.delete()
-                }
+                cleanupTempArtifacts(downloadId, entity.filePath, deleteTargetFile = deleteFile)
                 downloadDao.deleteDownload(entity)
             }
 
@@ -1426,13 +1469,12 @@ class DownloadManagerRepository(
     fun retryDownload(downloadId: Long) {
         scope.launch {
             val entity = downloadDao.getDownloadByIdOnce(downloadId)
-            if (entity != null) {
-                // If it failed at 0 bytes or has an expired stream link, fetch a fresh link
-                if (entity.downloadedBytes == 0L || entity.status == DownloadStatus.FAILED) {
-                    refreshStreamUrlsIfNeeded(entity)
-                }
+            if (entity != null && (entity.downloadedBytes == 0L || entity.status == DownloadStatus.FAILED)) {
+                val updated = refreshStreamUrlsIfNeeded(entity)
+                downloadDao.updateDownload(updated.copy(status = DownloadStatus.PENDING, errorMessage = null))
+            } else {
+                downloadDao.updateStatus(downloadId, DownloadStatus.PENDING, null)
             }
-            downloadDao.updateStatus(downloadId, DownloadStatus.PENDING, null)
             scheduleQueueCheck()
         }
     }
@@ -1470,10 +1512,7 @@ class DownloadManagerRepository(
             for (item in queueItems) {
                 activeJobs[item.id]?.cancel()
                 activeJobs.remove(item.id)
-                if (!item.filePath.isNullOrBlank()) {
-                    val file = File(item.filePath)
-                    if (file.exists()) file.delete()
-                }
+                cleanupTempArtifacts(item.id, item.filePath, deleteTargetFile = true)
                 downloadDao.deleteDownload(item)
                 notificationHelper.cancelNotification(item.id)
             }
@@ -1577,19 +1616,35 @@ class DownloadManagerRepository(
         downloadDao.clearCompletedHistory()
     }
 
-    private fun isNetworkRelatedException(e: Throwable): Boolean {
-        return e is java.io.IOException ||
-                e is java.net.SocketException ||
-                e is java.net.SocketTimeoutException ||
-                e is java.net.UnknownHostException ||
+    private fun getAccurateProgressBytes(targetFile: File, knownTotalBytes: Long, fallbackBytes: Long): Long {
+        val fromBitmap = smartDownloader.getAnyCompletedBytes(targetFile, knownTotalBytes)
+        return when {
+            fromBitmap > 0L -> fromBitmap
+            fallbackBytes > 0L && (knownTotalBytes <= 0L || fallbackBytes < knownTotalBytes) -> fallbackBytes
+            targetFile.exists() && (knownTotalBytes <= 0L || targetFile.length() < knownTotalBytes) -> targetFile.length()
+            else -> fallbackBytes.coerceAtLeast(0L)
+        }
+    }
+
+    private fun cleanupTempArtifacts(downloadId: Long, filePath: String?, deleteTargetFile: Boolean) {
+        val targetFile = if (!filePath.isNullOrBlank()) File(filePath) else null
+        val parentDir = targetFile?.parentFile ?: FileUtils.getDownloadDirectory(context)
+        val tempVideo = File(parentDir, "v_tmp_${downloadId}.mp4")
+        val tempAudio = File(parentDir, "a_tmp_${downloadId}.m4a")
+        smartDownloader.clearChunkState(tempVideo)
+        smartDownloader.clearChunkState(tempAudio)
+        if (tempVideo.exists()) tempVideo.delete()
+        if (tempAudio.exists()) tempAudio.delete()
+        if (targetFile != null) {
+            smartDownloader.clearChunkState(targetFile)
+            if (deleteTargetFile && targetFile.exists()) targetFile.delete()
+        }
+    }
+
+    private fun isOfflineNetworkException(e: Throwable): Boolean {
+        return e is java.net.UnknownHostException ||
                 e is java.net.ConnectException ||
-                e is javax.net.ssl.SSLException ||
-                e is java.io.EOFException ||
-                (e.message?.contains("stream was reset", ignoreCase = true) == true) ||
-                (e.message?.contains("broken pipe", ignoreCase = true) == true) ||
-                (e.message?.contains("connection reset", ignoreCase = true) == true) ||
-                (e.message?.contains("network", ignoreCase = true) == true) ||
-                (e.message?.contains("timeout", ignoreCase = true) == true)
+                e is java.net.NoRouteToHostException
     }
 }
 

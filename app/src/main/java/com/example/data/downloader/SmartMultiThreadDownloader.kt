@@ -117,13 +117,14 @@ class SmartMultiThreadDownloader(
         } catch (_: Exception) {}
     }
 
-    fun hasEnoughDiskSpace(targetDir: File, requiredBytes: Long): Boolean {
-        if (requiredBytes <= 0L) return true
+    fun hasEnoughDiskSpace(targetDir: File, requiredBytes: Long, alreadyAllocatedBytes: Long = 0L): Boolean {
+        val additionalNeeded = (requiredBytes - alreadyAllocatedBytes).coerceAtLeast(0L)
+        if (additionalNeeded <= 0L) return true
         return try {
             if (!targetDir.exists()) targetDir.mkdirs()
             val stat = StatFs(targetDir.absolutePath)
             val available = stat.availableBytes
-            available > requiredBytes + DISK_SAFETY_MARGIN_BYTES
+            available > additionalNeeded + DISK_SAFETY_MARGIN_BYTES
         } catch (_: Exception) {
             true
         }
@@ -246,19 +247,23 @@ class SmartMultiThreadDownloader(
     }
 
     /**
-     * Scales concurrent HTTP/1.1 TCP sockets up to 16 for huge / long YouTube videos.
+     * Scales concurrent HTTP/1.1 TCP sockets smartly:
+     * - YouTube googlevideo.com: capped at 6–8 sockets to avoid per-IP RST/429 throttling
+     * - Standard CDNs / direct files: up to 16 parallel sockets
      */
-    fun calculateOptimalThreads(sizeBytes: Long): Int {
+    fun calculateOptimalThreads(sizeBytes: Long, url: String = ""): Int {
         if (!userSettings.downloadAcceleration.value) return 1
-        return when {
-            sizeBytes >= 200 * 1024 * 1024L -> 16 // >= 200 MB (40m–2h+ HD videos) -> 16 parallel sockets
-            sizeBytes >= 50 * 1024 * 1024L -> 12  // 50–200 MB -> 12 parallel sockets
-            sizeBytes >= 20 * 1024 * 1024L -> 8   // 20–50 MB  -> 8 parallel sockets
-            sizeBytes >= 6 * 1024 * 1024L -> 6    // 6–20 MB   -> 6 parallel sockets
-            sizeBytes >= 1 * 1024 * 1024L -> 4    // 1–6 MB    -> 4 parallel sockets
-            sizeBytes >= 256 * 1024L -> 2         // 256KB–1MB -> 2 parallel sockets
+        val isYt = url.isNotBlank() && isYouTubeStreamUrl(url)
+        val rawThreads = when {
+            sizeBytes >= 200 * 1024 * 1024L -> 16 // >= 200 MB
+            sizeBytes >= 50 * 1024 * 1024L -> 12  // 50–200 MB
+            sizeBytes >= 20 * 1024 * 1024L -> 8   // 20–50 MB
+            sizeBytes >= 6 * 1024 * 1024L -> 6    // 6–20 MB
+            sizeBytes >= 1 * 1024 * 1024L -> 4    // 1–6 MB
+            sizeBytes >= 256 * 1024L -> 2         // 256KB–1MB
             else -> 1
         }
+        return if (isYt) min(rawThreads, 8) else rawThreads
     }
 
     /**
@@ -404,6 +409,35 @@ class SmartMultiThreadDownloader(
     }
 
     /**
+     * Returns total completed bytes across ALL finished chunks (including out-of-order chunks)
+     * so UI/notifications report accurate progress instead of pre-allocated file length.
+     */
+    fun getAnyCompletedBytes(targetFile: File, totalBytes: Long): Long {
+        val state = chunkStateFile(targetFile)
+        if (!state.exists() || totalBytes <= 0L) return 0L
+        return try {
+            DataInputStream(FileInputStream(state)).use { input ->
+                val magic = input.readInt()
+                val savedTotal = input.readLong()
+                val savedChunkSize = input.readLong()
+                val savedCount = input.readInt()
+                if (magic != 0x5344434B || savedTotal != totalBytes || savedChunkSize <= 0L || savedCount <= 0) return 0L
+                var sum = 0L
+                for (i in 0 until savedCount) {
+                    if (input.readByte().toInt() == 1) {
+                        val start = i * savedChunkSize
+                        val end = min(savedTotal - 1L, start + savedChunkSize - 1L)
+                        sum += (end - start + 1L)
+                    }
+                }
+                sum
+            }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /**
      * Performs a high-speed multi-threaded windowed Range download (up to 16 sockets).
      * Automatically skips previously completed chunks recorded in <targetFile>.chunks.
      */
@@ -431,11 +465,12 @@ class SmartMultiThreadDownloader(
         }
 
         val parentDir = targetFile.parentFile ?: context.cacheDir
-        if (!hasEnoughDiskSpace(parentDir, totalBytes)) {
+        val alreadyAllocated = if (targetFile.exists()) targetFile.length() else 0L
+        if (!hasEnoughDiskSpace(parentDir, totalBytes, alreadyAllocated)) {
             throw InsufficientStorageException("ফোনের স্টোরেজে পর্যাপ্ত জায়গা নেই (প্রয়োজন প্রায় ${totalBytes / (1024 * 1024)} MB)।")
         }
 
-        val numThreads = calculateOptimalThreads(totalBytes)
+        val numThreads = calculateOptimalThreads(totalBytes, url)
         if (numThreads <= 1) {
             downloadContinuousStream(
                 url = url,
@@ -515,13 +550,15 @@ class SmartMultiThreadDownloader(
             }
         }
 
-        // Keep total RAM bounded even with 16 parallel sockets (max ~4 MB heap for staging buffers)
         val stagingBufferSize = if (numThreads > 8) 256 * 1024 else 512 * 1024
         val queueCursor = AtomicInteger(0)
         val fatalError = AtomicReference<Throwable?>(null)
+        val firstTransientError = AtomicReference<Throwable?>(null)
+        val failedChunkIndices = java.util.Collections.synchronizedList(mutableListOf<Int>())
         val effectiveWorkers = min(numThreads, pendingChunkIndices.size)
 
         try {
+            // Pass 1: high-speed parallel chunking
             coroutineScope {
                 val jobs = (0 until effectiveWorkers).map {
                     launch(Dispatchers.IO) {
@@ -548,14 +585,66 @@ class SmartMultiThreadDownloader(
                                 bitmap.markDone(chunkIdx)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Throwable) {
+                            } catch (e: UrlExpiredException) {
                                 fatalError.compareAndSet(null, e)
                                 break
+                            } catch (e: RangeNotSupportedException) {
+                                fatalError.compareAndSet(null, e)
+                                break
+                            } catch (e: InsufficientStorageException) {
+                                fatalError.compareAndSet(null, e)
+                                break
+                            } catch (e: Throwable) {
+                                // Keep other workers running; recover this chunk in Pass 2
+                                firstTransientError.compareAndSet(null, e)
+                                failedChunkIndices.add(chunkIdx)
                             }
                         }
                     }
                 }
                 jobs.joinAll()
+            }
+
+            // Pass 2: calm low-concurrency recovery pass for any transient failed chunks
+            if (fatalError.get() == null && failedChunkIndices.isNotEmpty()) {
+                delay(1200L)
+                val retryList = failedChunkIndices.distinct().filter { !bitmap.isDone(it) }
+                val retryCursor = AtomicInteger(0)
+                val retryWorkers = min(2, retryList.size)
+                coroutineScope {
+                    val jobs = (0 until retryWorkers).map {
+                        launch(Dispatchers.IO) {
+                            val stagingBuffer = ByteArray(256 * 1024)
+                            while (isActive && fatalError.get() == null) {
+                                val pos = retryCursor.getAndIncrement()
+                                if (pos >= retryList.size) break
+                                val chunkIdx = retryList[pos]
+                                val chunkStart = chunkIdx * chunkSize
+                                val chunkEnd = min(totalBytes - 1L, chunkStart + chunkSize - 1L)
+                                try {
+                                    downloadWindowedChunkWithRetry(
+                                        url = url,
+                                        targetFile = targetFile,
+                                        chunkIndex = chunkIdx,
+                                        chunkStart = chunkStart,
+                                        chunkEnd = chunkEnd,
+                                        stagingBuffer = stagingBuffer,
+                                        originalPlatformUrl = originalPlatformUrl,
+                                        preferCleanHeaders = preferCleanHeaders,
+                                        onBytesReceived = reportProgress
+                                    )
+                                    bitmap.markDone(chunkIdx, forceFlush = true)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    fatalError.compareAndSet(null, e)
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    jobs.joinAll()
+                }
             }
         } finally {
             bitmap.save()
@@ -566,7 +655,8 @@ class SmartMultiThreadDownloader(
         }
 
         if (!bitmap.allDone()) {
-            throw IOException("Download stopped before all chunks completed (${bitmap.getCompletedBytes()} / $totalBytes bytes).")
+            throw firstTransientError.get()
+                ?: IOException("Download stopped before all chunks completed (${bitmap.getCompletedBytes()} / $totalBytes bytes).")
         }
 
         clearChunkState(targetFile)
@@ -597,7 +687,7 @@ class SmartMultiThreadDownloader(
         preferCleanHeaders: Boolean,
         onBytesReceived: (Int) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val maxRetries = 6
+        val maxRetries = 8
         var retryCount = 0
         var useClean = preferCleanHeaders
         var useMobileUa = false
@@ -807,7 +897,8 @@ class SmartMultiThreadDownloader(
             }
 
             val parentDir = targetFile.parentFile ?: context.cacheDir
-            if (finalTotal > 0L && !hasEnoughDiskSpace(parentDir, finalTotal - useOffset)) {
+            val alreadyAllocated = if (targetFile.exists()) targetFile.length() else 0L
+            if (finalTotal > 0L && !hasEnoughDiskSpace(parentDir, finalTotal - useOffset, alreadyAllocated - useOffset)) {
                 throw InsufficientStorageException("ফোনের স্টোরেজে পর্যাপ্ত জায়গা নেই।")
             }
 
@@ -878,6 +969,10 @@ class SmartMultiThreadDownloader(
                     }
                 }
             }
+        }
+
+        if (finalTotal > 0L && currentDownloaded < finalTotal) {
+            throw IOException("Stream ended early ($currentDownloaded / $finalTotal bytes)")
         }
 
         clearChunkState(targetFile)

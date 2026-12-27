@@ -80,8 +80,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.3")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "8")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.4")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "9")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -108,12 +108,13 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - High-speed 16-thread windowed download engine built for long YouTube videos (40 min, 1 hr, 2+ hr) and multi-GB files
-            - Adaptive ~9.5 MB YouTube Range chunking to bypass server-side per-request throttling
-            - Crash-safe chunk bitmap resume so progress is never lost on network drops or pause/resume
-            - Automatic signed URL refresh (HTTP 403/410) without restarting large downloads from zero
-            - Unlimited total call duration, WakeLock + high-performance WifiLock for uninterrupted background downloads
-            - 1 MB MediaStore copy buffer for fast gallery saving of large videos
+            - Fixed disk-space double-counting bug that caused large-file retries/resumes to auto-fail
+            - Fixed false "network disconnected" pauses on transient server resets, EOFs, and Wi-Fi/cellular handoffs
+            - Fixed YouTube dual-stream HD downloads throwing away progress on retry & marking partial files complete
+            - Smart HTTP/1.1 adaptive chunk concurrency (6–8 sockets for YouTube, up to 16 for direct CDNs) with 2-pass chunk recovery
+            - Fixed 50m/1h/2h video duration display bug (e.g., 3600s showing as 00:03)
+            - Proper cleanup of temp & chunk files on cancel/delete (prevents storage leaks)
+            - Brand-new custom glowing adaptive app launcher logo
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.
