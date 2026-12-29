@@ -600,7 +600,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasAudio = true
         )
         val metadata = VideoMetadata(
-            originalUrl = safeUrl,
+            originalUrl = sourcePageUrl.ifBlank { safeUrl },
             title = title.ifBlank { "Browser Download" },
             thumbnailUrl = null,
             duration = null,

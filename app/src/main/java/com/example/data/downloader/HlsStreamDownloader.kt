@@ -312,7 +312,11 @@ class HlsStreamDownloader(
                         if (!keyUriRaw.isNullOrBlank()) {
                             val keyUrl = baseUrl?.resolve(keyUriRaw)?.toString() ?: keyUriRaw
                             val keyBytes = keyCache.getOrPut(keyUrl) {
-                                fetchBytesWithRetry(keyUrl, refererUrl ?: url)
+                                val bytes = fetchBytesWithRetry(keyUrl, refererUrl ?: url)
+                                if (bytes.size != 16) {
+                                    throw IOException("HLS এনক্রিপশন কী অবৈধ (${bytes.size} বাইট)।")
+                                }
+                                bytes
                             }
                             val ivBytes = ivHex?.let { hexToBytes(it) }
                             currentKey = HlsKey(keyBytes = keyBytes, ivBytes = ivBytes)
@@ -348,6 +352,9 @@ class HlsStreamDownloader(
         var lastError: Exception? = null
         var useClean = false
         for (attempt in 1..4) {
+            if (Thread.currentThread().isInterrupted) {
+                throw IOException("Download interrupted")
+            }
             try {
                 val headers = if (useClean) {
                     CentralApiConfig.getCleanHeaders()
@@ -378,7 +385,12 @@ class HlsStreamDownloader(
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < 4) {
-                    Thread.sleep(500L * attempt)
+                    try {
+                        Thread.sleep(500L * attempt)
+                    } catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw ie
+                    }
                 }
             }
         }
@@ -415,6 +427,7 @@ class HlsStreamDownloader(
             muxer = MediaMuxer(outputMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
             val trackIndexMap = mutableMapOf<Int, Int>()
+            val lastPtsByTrack = mutableMapOf<Int, Long>()
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
@@ -439,7 +452,11 @@ class HlsStreamDownloader(
                 bufferInfo.offset = 0
                 bufferInfo.size = extractor.readSampleData(buffer, 0)
                 if (bufferInfo.size < 0) break
-                bufferInfo.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                val rawPts = extractor.sampleTime.coerceAtLeast(0L)
+                val prevPts = lastPtsByTrack[dstTrack]
+                val safePts = if (prevPts != null && rawPts <= prevPts) prevPts + 1L else rawPts
+                lastPtsByTrack[dstTrack] = safePts
+                bufferInfo.presentationTimeUs = safePts
                 bufferInfo.flags = extractor.sampleFlags
                 muxer.writeSampleData(dstTrack, buffer, bufferInfo)
                 extractor.advance()

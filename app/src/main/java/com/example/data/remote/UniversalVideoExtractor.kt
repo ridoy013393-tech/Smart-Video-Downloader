@@ -350,9 +350,12 @@ object UniversalVideoExtractor {
                 baseHttpUrl?.resolve(decodeHtmlEntities(it))?.toString()
             }
 
-            val foundUrls = linkedSetOf<String>()
+            val metaCandidates = linkedSetOf<String>()
+            val ldCandidates = linkedSetOf<String>()
+            val elementCandidates = linkedSetOf<String>()
+            val scriptCandidates = linkedSetOf<String>()
 
-            fun addCandidate(raw: String?) {
+            fun addCandidateInto(target: MutableSet<String>, raw: String?) {
                 if (raw.isNullOrBlank()) return
                 var cleaned = decodeHtmlEntities(raw.trim())
                     .replace("\\/", "/")
@@ -366,60 +369,76 @@ object UniversalVideoExtractor {
                 val abs = baseHttpUrl?.resolve(cleaned)?.toString() ?: cleaned
                 if (!abs.startsWith("http://", true) && !abs.startsWith("https://", true)) return
                 if (!isLikelyRealVideoUrl(abs)) return
-                foundUrls.add(abs)
+                target.add(abs)
             }
 
-            // 1. og:video / twitter:player:stream
-            extractAllMatches(META_TAG_REGEX, html).forEach(::addCandidate)
-            extractAllMatches(META_TAG_REV_REGEX, html).forEach(::addCandidate)
+            // 1. og:video / twitter:player:stream (highest confidence: exact page video)
+            extractAllMatches(META_TAG_REGEX, html).forEach { addCandidateInto(metaCandidates, it) }
+            extractAllMatches(META_TAG_REV_REGEX, html).forEach { addCandidateInto(metaCandidates, it) }
 
-            // 2. JSON-LD contentUrl
-            extractAllMatches(JSON_LD_CONTENT_URL_REGEX, html).forEach(::addCandidate)
+            // 2. JSON-LD contentUrl (exact main article/video item)
+            extractAllMatches(JSON_LD_CONTENT_URL_REGEX, html).forEach { addCandidateInto(ldCandidates, it) }
 
             // 3. <video> / <source> / data-video attributes
-            extractAllMatches(VIDEO_SRC_REGEX, html).forEach(::addCandidate)
-            extractAllMatches(DATA_VIDEO_ATTR_REGEX, html).forEach(::addCandidate)
+            extractAllMatches(VIDEO_SRC_REGEX, html).forEach { addCandidateInto(elementCandidates, it) }
+            extractAllMatches(DATA_VIDEO_ATTR_REGEX, html).forEach { addCandidateInto(elementCandidates, it) }
 
-            // 4. Inline scripts / JSON blobs
-            VIDEO_URL_IN_TEXT_REGEX.findAll(html).take(25).forEach { addCandidate(it.value) }
-            ESCAPED_VIDEO_URL_REGEX.findAll(html).take(25).forEach { addCandidate(it.value) }
+            // 4. Inline scripts / JSON blobs (only if nothing higher-confidence found)
+            if (metaCandidates.isEmpty() && ldCandidates.isEmpty() && elementCandidates.isEmpty()) {
+                VIDEO_URL_IN_TEXT_REGEX.findAll(html).take(15).forEach { addCandidateInto(scriptCandidates, it.value) }
+                ESCAPED_VIDEO_URL_REGEX.findAll(html).take(15).forEach { addCandidateInto(scriptCandidates, it.value) }
+            }
+
+            // Choose ONLY the SINGLE highest-confidence video tier to avoid showing unrelated videos!
+            val primaryPool: List<String> = when {
+                metaCandidates.isNotEmpty() -> metaCandidates.toList()
+                ldCandidates.isNotEmpty() -> ldCandidates.toList()
+                elementCandidates.isNotEmpty() -> elementCandidates.toList()
+                else -> scriptCandidates.toList()
+            }
 
             val options = mutableListOf<MediaQualityOption>()
-            val seenDownloadUrls = linkedSetOf<String>()
 
-            // Expand HLS playlists first (highest priority — gives real 1080p/720p/480p options!)
-            val hlsCandidates = foundUrls.filter { isHlsUrl(it) }.take(2)
-            for (hls in hlsCandidates) {
+            // Strictly resolve the SINGLE best HLS master playlist first (gives real 1080p/720p/480p of that ONE video)
+            val bestHls = primaryPool
+                .filter { isHlsUrl(it) }
+                .sortedByDescending { scorePrimaryUrl(it) }
+                .firstOrNull()
+
+            if (bestHls != null) {
                 val hlsMeta = extractHlsOptions(
-                    playlistUrl = hls,
+                    playlistUrl = bestHls,
                     refererUrl = effectiveUrl,
                     cookieHeader = cookieHeader,
                     fallbackTitle = cleanTitle
                 )
-                hlsMeta?.availableFormats?.forEach { opt ->
-                    if (seenDownloadUrls.add(opt.downloadUrl)) {
-                        options.add(opt)
-                    }
+                if (hlsMeta != null && hlsMeta.availableFormats.isNotEmpty()) {
+                    options.addAll(hlsMeta.availableFormats)
                 }
             }
 
-            // Add direct MP4 / WebM / MOV / MKV / FLV video URLs
-            val directCandidates = foundUrls.filter { !isHlsUrl(it) }.take(8)
-            for (directUrl in directCandidates) {
-                if (!seenDownloadUrls.add(directUrl)) continue
-                val ext = extractExtension(directUrl).ifBlank { "mp4" }
-                val qualityGuess = guessQualityFromUrl(directUrl, ext)
-                options.add(
-                    MediaQualityOption(
-                        quality = qualityGuess,
-                        downloadUrl = directUrl,
-                        audioUrl = null,
-                        format = ext,
-                        fileSize = "Direct Video",
-                        mediaType = MediaType.VIDEO,
-                        hasAudio = true
+            // If no HLS master playlist succeeded, pick ONLY the single best direct video URL
+            if (options.isEmpty()) {
+                val bestDirect = primaryPool
+                    .filter { !isHlsUrl(it) }
+                    .sortedByDescending { scorePrimaryUrl(it) }
+                    .firstOrNull()
+
+                if (bestDirect != null) {
+                    val ext = extractExtension(bestDirect).ifBlank { "mp4" }
+                    val qualityGuess = guessQualityFromUrl(bestDirect, ext)
+                    options.add(
+                        MediaQualityOption(
+                            quality = qualityGuess,
+                            downloadUrl = bestDirect,
+                            audioUrl = null,
+                            format = ext,
+                            fileSize = "Direct Video",
+                            mediaType = MediaType.VIDEO,
+                            hasAudio = true
+                        )
                     )
-                )
+                }
             }
 
             // 5. If nothing found directly in the page HTML, inspect up to 2 embedded <iframe> video players
@@ -483,13 +502,29 @@ object UniversalVideoExtractor {
         }
     }
 
+    private fun scorePrimaryUrl(url: String): Int {
+        val lower = url.lowercase(Locale.ROOT)
+        var score = 0
+        if (lower.contains("master.m3u8") || lower.contains("playlist.m3u8")) score += 120
+        else if (lower.contains(".m3u8")) score += 90
+        if (lower.contains("1080") || lower.contains("fhd")) score += 20
+        else if (lower.contains("720") || lower.contains("hd")) score += 15
+        if (lower.contains("480") || lower.contains("sd")) score += 8
+        if (lower.contains("preview") || lower.contains("trailer") || lower.contains("teaser") || lower.contains("promo") || lower.contains("thumb") || lower.contains("hover")) {
+            score -= 80
+        }
+        return score
+    }
+
     private fun isLikelyRealVideoUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
         if (lower.contains("doubleclick") || lower.contains("googlesyndication") || lower.contains("google-analytics")) return false
         if (lower.contains("googlevideo.com") || lower.contains("/videoplayback")) return false
         if (lower.contains(".m4s") || lower.contains("init.mp4") || lower.contains("blank.mp4") || lower.contains("spacer")) return false
+        if (lower.contains("preroll") || lower.contains("midroll") || lower.contains("postroll") || lower.contains("/ads/") || lower.contains("sprite") || lower.contains("hover") || lower.contains("thumbnail")) return false
+        if (Regex("""(/|_|-)a\d+\.m3u8|audio\.m3u8|subtitles?\.m3u8""").containsMatchIn(lower)) return false
         val ext = extractExtension(lower)
-        if (ext in setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "css", "js", "json", "ico", "woff", "woff2", "mp3", "m4a", "aac", "ogg", "wav", "flac")) {
+        if (ext in setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "css", "js", "json", "ico", "woff", "woff2", "mp3", "m4a", "aac", "ogg", "wav", "flac", "vtt", "srt", "key")) {
             return false
         }
         return ext in setOf("mp4", "m3u8", "m3u", "webm", "mov", "mkv", "flv", "3gp", "m4v") ||

@@ -221,31 +221,79 @@ object SmartInputRouter {
 
         val uri = safeParseUri(url) ?: return false
         val path = (uri.path ?: "").lowercase(Locale.ROOT)
+        val query = (uri.query ?: "").lowercase(Locale.ROOT)
         val ext = path.substringAfterLast('.', "")
-        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma")) return false
-        return ext in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "flv", "m4v", "m3u8", "m3u")
+        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "jpg", "jpeg", "png", "gif", "webp", "svg", "vtt", "srt", "key")) {
+            return false
+        }
+        if (ext in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "flv", "m4v", "m3u8", "m3u")) return true
+        return query.contains("mime=video/") || query.contains("type=video/")
+    }
+
+    private val NON_PRIMARY_VIDEO_HINTS = listOf(
+        "preview", "hover", "thumb", "thumbnail", "teaser", "sprite", "poster",
+        "preroll", "midroll", "postroll", "advert", "ad_video", "/ads/", "banner",
+        "spacer", "blank.mp4", "pixel", "tracking", "audio_only", "/audio/"
+    )
+
+    fun isMasterHlsPlaylist(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("master.m3u8") ||
+            lower.contains("playlist.m3u8") ||
+            lower.contains("manifest.m3u8") ||
+            (lower.contains(".m3u8") && !isLikelyVariantSubPlaylist(url))
+    }
+
+    fun isLikelyVariantSubPlaylist(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        val fileName = (safeParseUri(url)?.lastPathSegment ?: lower.substringAfterLast('/').substringBefore('?')).lowercase(Locale.ROOT)
+        if (fileName.contains("master") || fileName.contains("playlist") || fileName.contains("manifest")) return false
+        return Regex("""(chunklist|index[-_]?v\d|prog_index|\b\d{3,4}p\b|band_|bw_|quality_|audio[-_]?\d|subtitles?[-_]?\d)""").containsMatchIn(fileName)
+    }
+
+    fun scoreSniffedVideoCandidate(url: String): Int {
+        val lower = url.lowercase(Locale.ROOT)
+        var score = 0
+        if (lower.contains(".m3u8")) {
+            score += if (lower.contains("master.m3u8") || lower.contains("playlist.m3u8")) 120
+            else if (!isLikelyVariantSubPlaylist(url)) 95
+            else 45
+        } else if (lower.contains(".mp4")) {
+            score += 80
+        } else {
+            score += 60
+        }
+        if (lower.contains("1080") || lower.contains("fhd")) score += 15
+        else if (lower.contains("720") || lower.contains("hd")) score += 10
+        if (lower.contains("trailer") || lower.contains("intro") || lower.contains("promo")) score -= 40
+        if (NON_PRIMARY_VIDEO_HINTS.any { lower.contains(it) }) score -= 100
+        return score
     }
 
     /**
-     * Returns true if a URL intercepted inside WebView looks like a downloadable VIDEO stream
-     * (strictly excludes audio-only, ads, thumbnails, chunks, and non-video files).
+     * Returns true if a URL intercepted inside WebView looks like a downloadable primary VIDEO stream
+     * (strictly excludes audio-only, ads, previews, thumbnails, chunks, subtitles, keys, and non-video files).
      */
     fun isSniffableMediaStream(url: String): Boolean {
         if (!isSafeWebUrl(url)) return false
         val lower = url.lowercase(Locale.ROOT)
 
         if (AD_OR_TRACKING_HOSTS.any { lower.contains(it) }) return false
+        if (NON_PRIMARY_VIDEO_HINTS.any { lower.contains(it) }) return false
         // Skip YouTube adaptive fragment URLs (canonical YouTube watch URL is used instead)
         if (lower.contains("googlevideo.com") || lower.contains("/videoplayback")) return false
         if (lower.contains("byteoversea") || lower.contains("ibyteimg")) return false
         if (lower.contains(".m4s") || lower.contains("segment") || lower.contains("init.mp4") || lower.contains("blank.mp4")) return false
+        // Skip subtitle/audio HLS playlists and segment files
+        if (lower.contains("subtitles") || lower.contains("caption") || lower.contains(".vtt") || lower.contains(".srt") || lower.contains(".key")) return false
+        if (Regex("""(/|_|-)a\d+\.m3u8|audio\.m3u8|sound\.m3u8""").containsMatchIn(lower)) return false
 
         val uri = safeParseUri(url) ?: return false
         val path = (uri.path ?: "").lowercase(Locale.ROOT)
         val ext = path.substringAfterLast('.', "")
         if (ext in IGNORED_SNIFF_EXTENSIONS) return false
-        // Strictly video-only (exclude standalone audio files)
-        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "ts")) return false
+        // Strictly video-only (exclude standalone audio files and raw TS segments)
+        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "ts", "vtt", "srt", "key")) return false
 
         if (ext in setOf("mp4", "m3u8", "m3u", "webm", "mov", "mkv", "flv", "3gp", "m4v")) {
             return true
@@ -259,7 +307,7 @@ object SmartInputRouter {
         if ((query.contains("mime=video/") || query.contains("type=video/")) && !lower.contains("range=")) {
             return true
         }
-        if ((path.contains("/hls/") || path.contains("/playlist")) && !lower.contains("audio")) {
+        if ((path.contains("/hls/") && (path.contains("master") || path.contains("playlist") || path.contains("index"))) && !lower.contains("audio")) {
             return true
         }
 

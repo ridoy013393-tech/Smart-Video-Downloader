@@ -142,61 +142,67 @@ class VideoInfoRepository(
                 }
                 if (metadata.availableFormats.isEmpty()) {
                     val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
-                    val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
                     if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
                         VideoAnalysisResult.Success(universalFallback)
-                    } else if (fallbackDirect != null) {
-                        VideoAnalysisResult.Success(fallbackDirect)
                     } else {
-                        VideoAnalysisResult.Error("কোনো ডাউনলোডযোগ্য ভিডিও পাওয়া যায়নি।")
+                        val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                        if (fallbackDirect != null) {
+                            VideoAnalysisResult.Success(fallbackDirect)
+                        } else {
+                            VideoAnalysisResult.Error("কোনো ডাউনলোডযোগ্য ভিডিও পাওয়া যায়নি।")
+                        }
                     }
                 } else {
                     VideoAnalysisResult.Success(metadata)
                 }
             } catch (ex: IllegalStateException) {
                 val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
-                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
                 if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
                     VideoAnalysisResult.Success(universalFallback)
-                } else if (fallbackDirect != null) {
-                    VideoAnalysisResult.Success(fallbackDirect)
                 } else {
-                    VideoAnalysisResult.Error("এই লিংকটিতে কোনো ভিডিও পাওয়া যায়নি।", ex.message)
+                    val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                    if (fallbackDirect != null) {
+                        VideoAnalysisResult.Success(fallbackDirect)
+                    } else {
+                        VideoAnalysisResult.Error("এই লিংকটিতে কোনো ভিডিও পাওয়া যায়নি।", ex.message)
+                    }
                 }
             } catch (ex: Exception) {
                 val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
-                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
                 if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
                     VideoAnalysisResult.Success(universalFallback)
-                } else if (fallbackDirect != null) {
-                    VideoAnalysisResult.Success(fallbackDirect)
                 } else {
-                    VideoAnalysisResult.Error("ভিডিও প্রসেস করতে ব্যর্থ হয়েছে।", ex.localizedMessage)
+                    val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                    if (fallbackDirect != null) {
+                        VideoAnalysisResult.Success(fallbackDirect)
+                    } else {
+                        VideoAnalysisResult.Error("ভিডিও প্রসেস করতে ব্যর্থ হয়েছে।", ex.localizedMessage)
+                    }
                 }
             }
         } catch (e: UnknownHostException) {
-            val fallbackDirect = probeDirectMedia(trimmedUrl)
+            val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
             if (fallbackDirect != null) {
                 VideoAnalysisResult.Success(fallbackDirect)
             } else {
                 VideoAnalysisResult.Error("ইন্টারনেট সংযোগ পরীক্ষা করুন।", e.message)
             }
         } catch (e: SocketTimeoutException) {
-            val fallbackDirect = probeDirectMedia(trimmedUrl)
+            val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
             if (fallbackDirect != null) {
                 VideoAnalysisResult.Success(fallbackDirect)
             } else {
                 VideoAnalysisResult.Error("সার্ভার টাইমআউট হয়েছে। অনুগ্রহ করে পুনরায় চেষ্টা করুন।", e.message)
             }
         } catch (e: IOException) {
-            val fallbackDirect = probeDirectMedia(trimmedUrl)
+            val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
             if (fallbackDirect != null) {
                 VideoAnalysisResult.Success(fallbackDirect)
             } else {
                 VideoAnalysisResult.Error("নেটওয়ার্ক ত্রুটি ঘটেছে: ${e.localizedMessage ?: "সংযোগ বিচ্ছিন্ন"}", e.message)
             }
         } catch (e: Exception) {
-            val fallbackDirect = probeDirectMedia(trimmedUrl)
+            val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
             if (fallbackDirect != null) {
                 VideoAnalysisResult.Success(fallbackDirect)
             } else {

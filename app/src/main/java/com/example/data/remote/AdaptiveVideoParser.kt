@@ -395,6 +395,12 @@ object AdaptiveVideoParser {
                                 val isVideoOnly = !isAudioOnly && isDashVideoOnly
                                 val hasMuxedAudio = !isAudioOnly && isKnownMuxed && !isDashVideoOnly
 
+                                val isImageItem = !isAudioOnly && (
+                                    key in listOf("images", "photos", "slides", "album", "pictures") ||
+                                        mimeType.startsWith("image/") ||
+                                        ext in listOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "svg")
+                                )
+
                                 rawFormats.add(
                                     RawFormatInfo(
                                         url = formatUrl,
@@ -402,9 +408,10 @@ object AdaptiveVideoParser {
                                         rawQuality = qualityStr,
                                         ext = ext,
                                         size = size,
-                                        isAudioOnly = isAudioOnly,
-                                        isVideoOnly = isVideoOnly,
-                                        hasMuxedAudio = hasMuxedAudio,
+                                        isAudioOnly = isAudioOnly && !isImageItem,
+                                        isVideoOnly = isVideoOnly && !isImageItem,
+                                        hasMuxedAudio = hasMuxedAudio && !isImageItem,
+                                        isImage = isImageItem,
                                         mimeType = mimeType,
                                         vcodec = vcodec,
                                         formatId = formatId

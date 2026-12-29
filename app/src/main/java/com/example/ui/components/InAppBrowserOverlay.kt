@@ -163,8 +163,13 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
   window.__svdWatcherInstalled = true;
   var lastUrl = '';
   var lastPermalink = '';
-  var reportedMedia = {};
+  var lastActiveVideoUrl = '';
+  var lastActiveIframe = '';
   var lastHasVideo = false;
+  var lastIsPlaying = false;
+  var lastPlayedEl = null;
+  var lastPlayedAt = 0;
+  var scrollTimer = null;
 
   function toAbs(u) {
     try {
@@ -176,13 +181,15 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
     } catch (e) { return ''; }
   }
 
-  function looksLikeVideoUrl(u) {
+  function looksLikePrimaryVideoUrl(u) {
     if (!u) return false;
     var l = u.toLowerCase();
     if (l.indexOf('googlevideo.com') !== -1 || l.indexOf('doubleclick') !== -1 || l.indexOf('googlesyndication') !== -1) return false;
+    if (l.indexOf('preroll') !== -1 || l.indexOf('midroll') !== -1 || l.indexOf('/ads/') !== -1 || l.indexOf('preview') !== -1 || l.indexOf('hover') !== -1 || l.indexOf('sprite') !== -1 || l.indexOf('thumb') !== -1) return false;
     if (l.indexOf('.jpg') !== -1 || l.indexOf('.png') !== -1 || l.indexOf('.webp') !== -1 || l.indexOf('.gif') !== -1 || l.indexOf('.svg') !== -1) return false;
     if (l.indexOf('.mp3') !== -1 || l.indexOf('.m4a') !== -1 || l.indexOf('.aac') !== -1 || l.indexOf('.wav') !== -1 || l.indexOf('.ogg') !== -1) return false;
-    if (l.indexOf('.m4s') !== -1 || l.indexOf('init.mp4') !== -1 || l.indexOf('.ts?') !== -1) return false;
+    if (l.indexOf('.m4s') !== -1 || l.indexOf('init.mp4') !== -1 || l.indexOf('blank.mp4') !== -1 || l.indexOf('.ts?') !== -1 || l.indexOf('.vtt') !== -1 || l.indexOf('.key') !== -1) return false;
+    if (l.indexOf('audio.m3u8') !== -1 || l.indexOf('subtitle') !== -1) return false;
     return l.indexOf('.m3u8') !== -1 ||
            l.indexOf('.mp4') !== -1 ||
            l.indexOf('.webm') !== -1 ||
@@ -190,8 +197,19 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
            l.indexOf('.mkv') !== -1 ||
            l.indexOf('.flv') !== -1 ||
            l.indexOf('.3gp') !== -1 ||
-           l.indexOf('mime=video/') !== -1 ||
-           l.indexOf('/hls/') !== -1;
+           l.indexOf('mime=video/') !== -1;
+  }
+
+  function scoreVideoResource(u) {
+    var l = u.toLowerCase();
+    var s = 0;
+    if (l.indexOf('master.m3u8') !== -1 || l.indexOf('playlist.m3u8') !== -1 || l.indexOf('manifest.m3u8') !== -1) s += 120;
+    else if (l.indexOf('.m3u8') !== -1) {
+      if (l.indexOf('chunklist') !== -1 || l.indexOf('index-v') !== -1 || l.indexOf('prog_index') !== -1) s += 45;
+      else s += 95;
+    } else if (l.indexOf('.mp4') !== -1) s += 80;
+    else s += 60;
+    return s;
   }
 
   function isVideoPermalink(u) {
@@ -208,16 +226,6 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
            l.indexOf('fb.watch/') !== -1 ||
            l.indexOf('youtu.be/') !== -1 ||
            l.indexOf('story.php') !== -1;
-  }
-
-  function emitMedia(raw) {
-    var abs = toAbs(raw);
-    if (abs && looksLikeVideoUrl(abs) && !reportedMedia[abs]) {
-      reportedMedia[abs] = true;
-      if (window.SvdBridge && window.SvdBridge.onMediaFound) {
-        window.SvdBridge.onMediaFound(abs);
-      }
-    }
   }
 
   function findVisibleVideoPermalink(videoEl) {
@@ -237,105 +245,179 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
     return '';
   }
 
+  function findBestRecentHlsResource() {
+    try {
+      if (!window.performance || !window.performance.getEntriesByType) return '';
+      var res = window.performance.getEntriesByType('resource');
+      var bestUrl = '';
+      var bestScore = -1;
+      // Search newest first so the currently playing video wins over older ones!
+      for (var r = res.length - 1; r >= Math.max(0, res.length - 60); r--) {
+        var candidate = toAbs(res[r].name);
+        if (!looksLikePrimaryVideoUrl(candidate)) continue;
+        var s = scoreVideoResource(candidate);
+        // Strongly prefer the most recent master playlist / video request
+        if (s > bestScore) {
+          bestScore = s;
+          bestUrl = candidate;
+          if (s >= 120) break;
+        }
+      }
+      return bestUrl;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function bindVideoListeners(v) {
+    if (v.__svdBound) return;
+    v.__svdBound = true;
+    var markPlayed = function() {
+      lastPlayedEl = v;
+      lastPlayedAt = Date.now();
+      setTimeout(report, 120);
+    };
+    v.addEventListener('play', markPlayed);
+    v.addEventListener('playing', markPlayed);
+    v.addEventListener('loadedmetadata', function() { setTimeout(report, 120); });
+    v.addEventListener('pause', function() { setTimeout(report, 150); });
+    v.addEventListener('volumechange', function() { setTimeout(report, 120); });
+  }
+
   function report() {
     try {
       var href = window.location.href || '';
       if (href && href !== lastUrl) {
         lastUrl = href;
         lastPermalink = '';
-        reportedMedia = {};
+        lastActiveVideoUrl = '';
+        lastActiveIframe = '';
+        lastIsPlaying = false;
+        lastPlayedEl = null;
+        lastPlayedAt = 0;
         if (window.SvdBridge && window.SvdBridge.onUrlChanged) {
           window.SvdBridge.onUrlChanged(href);
         }
       }
 
-      // 1. og:video / twitter:player:stream
-      var ogVids = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
-      for (var m = 0; m < ogVids.length; m++) {
-        emitMedia(ogVids[m].getAttribute('content'));
-      }
-
-      // 2. JSON-LD contentUrl
-      var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
-      for (var l = 0; l < ldScripts.length; l++) {
-        var txt = ldScripts[l].textContent || '';
-        var match = txt.match(/"contentUrl"\s*:\s*"([^"]+)"/i);
-        if (match && match[1]) emitMedia(match[1]);
-      }
-
-      // 3. Canonical / og:url permalink
-      var canonical = document.querySelector('link[rel="canonical"], meta[property="og:url"]');
-      if (canonical) {
-        var cUrl = toAbs(canonical.getAttribute('href') || canonical.getAttribute('content'));
-        if (isVideoPermalink(cUrl) && cUrl !== lastPermalink) {
-          lastPermalink = cUrl;
-          if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
-            window.SvdBridge.onDetectedVideoPage(cUrl);
-          }
-        }
-      }
-
-      // 4. PerformanceResourceTiming captures HLS/MP4 network calls made by JS players!
-      if (window.performance && window.performance.getEntriesByType) {
-        var res = window.performance.getEntriesByType('resource');
-        for (var r = Math.max(0, res.length - 80); r < res.length; r++) {
-          emitMedia(res[r].name);
-        }
-      }
-
-      // 5. <video>, <source>, and data-video attributes
+      // 1. Inspect <video> elements and select ONLY the single currently playing / centered active video
       var vids = document.querySelectorAll('video');
-      var hasVisible = false;
-      var bestVideo = null;
+      var activeVideo = null;
       var bestScore = -1;
+      var anyPlaying = false;
+      var vh = window.innerHeight || 800;
+      var vCenterY = vh / 2;
+
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
+        bindVideoListeners(v);
         var rect = v.getBoundingClientRect();
-        var visible = rect.width >= 100 && rect.height >= 70 && rect.bottom > 0 && rect.top < window.innerHeight;
-        if (visible) {
-          hasVisible = true;
-          var score = (!v.paused ? 1000 : 0) + (rect.width * rect.height / 10000);
-          if (score > bestScore) { bestScore = score; bestVideo = v; }
-        }
-        emitMedia(v.currentSrc || v.src || '');
-        emitMedia(v.getAttribute('data-src') || '');
-        var sources = v.querySelectorAll('source');
-        for (var j = 0; j < sources.length; j++) {
-          emitMedia(sources[j].getAttribute('src') || sources[j].getAttribute('data-src'));
-        }
-        if (!v.__svdBound) {
-          v.__svdBound = true;
-          v.addEventListener('play', function() { setTimeout(report, 100); });
-          v.addEventListener('loadedmetadata', function() { setTimeout(report, 100); });
+        var visible = rect.width >= 100 && rect.height >= 70 && rect.bottom > 0 && rect.top < vh;
+        if (!visible) continue;
+
+        var isPlayingNow = !v.paused && !v.ended && v.readyState >= 2;
+        if (isPlayingNow) anyPlaying = true;
+        var isUnmuted = !v.muted && v.volume > 0;
+        var areaScore = Math.min(200, (rect.width * rect.height) / 2500);
+        var centerDist = Math.abs((rect.top + rect.bottom) / 2 - vCenterY);
+        var centerBonus = Math.max(0, 100 - centerDist / 5);
+        var score = (isPlayingNow ? 2000 : 0) +
+                    (isPlayingNow && isUnmuted ? 600 : 0) +
+                    (v === lastPlayedEl && (Date.now() - lastPlayedAt < 120000) ? 500 : 0) +
+                    areaScore +
+                    centerBonus;
+
+        if (score > bestScore) {
+          bestScore = score;
+          activeVideo = v;
         }
       }
 
-      // 6. Embedded <iframe> video players
-      var iframes = document.querySelectorAll('iframe[src]');
-      for (var f = 0; f < iframes.length; f++) {
-        var ifrSrc = toAbs(iframes[f].getAttribute('src'));
-        if (ifrSrc) {
+      var hasVisible = activeVideo !== null;
+      var resolvedActiveUrl = '';
+      var isDirectSrc = false;
+
+      if (activeVideo) {
+        var rawSrc = toAbs(activeVideo.currentSrc || activeVideo.src || '');
+        if (!rawSrc) rawSrc = toAbs(activeVideo.getAttribute('data-src') || '');
+        if (!rawSrc) {
+          var sources = activeVideo.querySelectorAll('source');
+          for (var j = 0; j < sources.length; j++) {
+            var sUrl = toAbs(sources[j].getAttribute('src') || sources[j].getAttribute('data-src') || '');
+            if (looksLikePrimaryVideoUrl(sUrl)) { rawSrc = sUrl; break; }
+          }
+        }
+        if (rawSrc && looksLikePrimaryVideoUrl(rawSrc)) {
+          resolvedActiveUrl = rawSrc;
+          isDirectSrc = true;
+        } else {
+          // MSE / blob: player (JWPlayer, Video.js, Plyr, HLS.js) -> pick single newest master playlist!
+          var bestRes = findBestRecentHlsResource();
+          if (bestRes) {
+            resolvedActiveUrl = bestRes;
+            isDirectSrc = false;
+          }
+        }
+
+        // Update permalink strictly for the ACTIVE video on feed pages
+        if (!isVideoPermalink(href)) {
+          var foundLink = findVisibleVideoPermalink(activeVideo);
+          if (foundLink && foundLink !== lastPermalink) {
+            lastPermalink = foundLink;
+            if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
+              window.SvdBridge.onDetectedVideoPage(foundLink);
+            }
+          }
+        }
+      } else {
+        // 2. Fallback: canonical permalink if on a single-video page
+        var canonical = document.querySelector('link[rel="canonical"], meta[property="og:url"]');
+        if (canonical) {
+          var cUrl = toAbs(canonical.getAttribute('href') || canonical.getAttribute('content'));
+          if (isVideoPermalink(cUrl) && cUrl !== lastPermalink) {
+            lastPermalink = cUrl;
+            if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
+              window.SvdBridge.onDetectedVideoPage(cUrl);
+            }
+          }
+        }
+
+        // 3. Fallback: single most centered visible <iframe> video player
+        var iframes = document.querySelectorAll('iframe[src]');
+        var bestIframe = '';
+        var bestIframeDist = 99999;
+        for (var f = 0; f < iframes.length; f++) {
+          var ifrSrc = toAbs(iframes[f].getAttribute('src'));
+          if (!ifrSrc) continue;
           var il = ifrSrc.toLowerCase();
           if ((il.indexOf('embed') !== -1 || il.indexOf('player') !== -1 || il.indexOf('video') !== -1) &&
-              il.indexOf('doubleclick') === -1 && il.indexOf('ads') === -1 && il.indexOf('recaptcha') === -1) {
+              il.indexOf('doubleclick') === -1 && il.indexOf('ads') === -1 && il.indexOf('recaptcha') === -1 && il.indexOf('facebook.com/plugins/like') === -1) {
             var ir = iframes[f].getBoundingClientRect();
-            if (ir.width >= 180 && ir.height >= 120) {
-              hasVisible = true;
-              if (window.SvdBridge && window.SvdBridge.onIframeFound) {
-                window.SvdBridge.onIframeFound(ifrSrc);
+            if (ir.width >= 180 && ir.height >= 120 && ir.bottom > 0 && ir.top < vh) {
+              var dist = Math.abs((ir.top + ir.bottom) / 2 - vCenterY);
+              if (dist < bestIframeDist) {
+                bestIframeDist = dist;
+                bestIframe = ifrSrc;
               }
+            }
+          }
+        }
+        if (bestIframe) {
+          hasVisible = true;
+          if (bestIframe !== lastActiveIframe) {
+            lastActiveIframe = bestIframe;
+            if (window.SvdBridge && window.SvdBridge.onActiveIframe) {
+              window.SvdBridge.onActiveIframe(bestIframe);
             }
           }
         }
       }
 
-      if (bestVideo && !isVideoPermalink(href)) {
-        var foundLink = findVisibleVideoPermalink(bestVideo);
-        if (foundLink && foundLink !== lastPermalink) {
-          lastPermalink = foundLink;
-          if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
-            window.SvdBridge.onDetectedVideoPage(foundLink);
-          }
+      if (resolvedActiveUrl && (resolvedActiveUrl !== lastActiveVideoUrl || anyPlaying !== lastIsPlaying)) {
+        lastActiveVideoUrl = resolvedActiveUrl;
+        lastIsPlaying = anyPlaying;
+        if (window.SvdBridge && window.SvdBridge.onActivePlayingVideo) {
+          window.SvdBridge.onActivePlayingVideo(resolvedActiveUrl, isDirectSrc, anyPlaying);
         }
       }
 
@@ -351,7 +433,10 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
   window.__svdReportNow = report;
   window.addEventListener('popstate', report);
   window.addEventListener('hashchange', report);
-  window.addEventListener('scroll', function() { setTimeout(report, 250); }, { passive: true });
+  window.addEventListener('scroll', function() {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(report, 260);
+  }, { passive: true });
   var origPush = history.pushState;
   history.pushState = function() { var r = origPush.apply(this, arguments); setTimeout(report, 150); return r; };
   var origReplace = history.replaceState;
@@ -359,14 +444,18 @@ private const val UNIVERSAL_VIDEO_WATCHER_JS = """
   try {
     var obs = new MutationObserver(function() {
       clearTimeout(window.__svdMutT);
-      window.__svdMutT = setTimeout(report, 300);
+      window.__svdMutT = setTimeout(report, 320);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   } catch (e) {}
-  setInterval(report, 650);
+  setInterval(report, 750);
   report();
 })();
 """
+
+private class BrowserPageState {
+    @Volatile var generation: Long = 0L
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -398,18 +487,22 @@ fun InAppBrowserOverlay(
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
 
-    // Video-only detection signals
+    // Thread-safe page generation to prevent stale background intercepts leaking across pages
+    val pageState = remember { BrowserPageState() }
+
+    // Strictly SINGLE active playing video state (no multi-file dump!)
     var domDetectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    var activeDirectVideoUrl by remember { mutableStateOf<String?>(null) }
+    var activeIsPlaying by remember { mutableStateOf(false) }
+    var activeSniffedUrl by remember { mutableStateOf<String?>(null) }
+    var activeSniffedScore by remember { mutableIntStateOf(-1) }
+    var activeSniffedAtMs by remember { mutableStateOf(0L) }
+    var activeIframeUrl by remember { mutableStateOf<String?>(null) }
     var hasVisibleVideoOnPage by remember { mutableStateOf(false) }
-    val sniffedVideoStreams = remember { mutableStateListOf<String>() }
-    val sniffedVideoSet = remember { linkedSetOf<String>() }
-    val detectedIframes = remember { mutableStateListOf<String>() }
-    val detectedIframeSet = remember { linkedSetOf<String>() }
 
     // In-browser Video Quality Picker Sheet
     var showDownloadSheet by remember { mutableStateOf(false) }
     var activeDownloadTargetUrl by remember { mutableStateOf("") }
-    var isPickerSheetOpen by remember { mutableStateOf(false) }
 
     // Fullscreen HTML5 video custom view
     var fullscreenView by remember { mutableStateOf<View?>(null) }
@@ -427,47 +520,44 @@ fun InAppBrowserOverlay(
         SmartInputRouter.isKnownPlatformHost(currentUrl)
     }
 
-    val primaryVideoUrl = when {
+    val primaryPageVideoUrl = when {
         isCurrentPageDownloadable -> currentUrl
         isDomPermalinkDownloadable -> domDetectedVideoUrl
         else -> null
     }
 
-    // For non-platform sites (or when no canonical platform video URL found), use sniffed HLS/MP4 video streams!
-    val usableSniffedVideos = if (!isKnownPlatform || primaryVideoUrl == null) {
-        sniffedVideoStreams.toList()
-    } else {
-        emptyList()
+    // Strictly pick the ONE exact video currently playing
+    val singlePlayingVideoUrl: String? = when {
+        isKnownPlatform && primaryPageVideoUrl != null -> primaryPageVideoUrl
+        !activeDirectVideoUrl.isNullOrBlank() -> activeDirectVideoUrl
+        !activeSniffedUrl.isNullOrBlank() -> activeSniffedUrl
+        !primaryPageVideoUrl.isNullOrBlank() -> primaryPageVideoUrl
+        else -> null
     }
 
-    val hasDownloadableVideo = primaryVideoUrl != null ||
-        usableSniffedVideos.isNotEmpty() ||
+    val hasDownloadableVideo = singlePlayingVideoUrl != null ||
         hasVisibleVideoOnPage ||
-        detectedIframes.isNotEmpty()
-
-    val detectedCount = when {
-        usableSniffedVideos.isNotEmpty() && primaryVideoUrl != null && !isKnownPlatform -> 1 + usableSniffedVideos.size
-        usableSniffedVideos.isNotEmpty() -> usableSniffedVideos.size
-        primaryVideoUrl != null -> 1
-        hasVisibleVideoOnPage || detectedIframes.isNotEmpty() -> 1
-        else -> 0
-    }
+        !activeIframeUrl.isNullOrBlank()
 
     fun clearPageDetections() {
-        sniffedVideoSet.clear()
-        sniffedVideoStreams.clear()
-        detectedIframeSet.clear()
-        detectedIframes.clear()
+        pageState.generation += 1L
         domDetectedVideoUrl = null
+        activeDirectVideoUrl = null
+        activeIsPlaying = false
+        activeSniffedUrl = null
+        activeSniffedScore = -1
+        activeSniffedAtMs = 0L
+        activeIframeUrl = null
         hasVisibleVideoOnPage = false
     }
 
     fun updateUrlState(newUrl: String) {
         if (!SmartInputRouter.isSafeWebUrl(newUrl)) return
-        val oldDomain = SmartInputRouter.extractDisplayDomain(currentUrl)
-        val newDomain = SmartInputRouter.extractDisplayDomain(newUrl)
         if (newUrl != currentUrl) {
-            if (oldDomain != newDomain || newUrl.substringBefore("?") != currentUrl.substringBefore("?")) {
+            // Clear detections on ANY URL change including query params (e.g. ?v=1 -> ?v=2)!
+            val oldClean = currentUrl.substringBefore("#")
+            val newClean = newUrl.substringBefore("#")
+            if (oldClean != newClean) {
                 clearPageDetections()
             }
             currentUrl = newUrl
@@ -477,25 +567,27 @@ fun InAppBrowserOverlay(
         }
     }
 
-    fun recordSniffedVideo(mediaUrl: String) {
+    fun recordSniffedCandidate(mediaUrl: String, fromActiveJs: Boolean = false) {
         if (!SmartInputRouter.isSniffableMediaStream(mediaUrl)) return
-        if (sniffedVideoSet.add(mediaUrl)) {
-            if (sniffedVideoStreams.size < 12) {
-                // Prioritize HLS master playlists and MP4 at top of list
-                val isHighPriority = mediaUrl.contains(".m3u8", true) || mediaUrl.contains("1080") || mediaUrl.contains("720")
-                if (isHighPriority) {
-                    sniffedVideoStreams.add(0, mediaUrl)
-                } else {
-                    sniffedVideoStreams.add(mediaUrl)
-                }
-            }
-        }
-    }
+        val score = SmartInputRouter.scoreSniffedVideoCandidate(mediaUrl)
+        if (score <= 0) return
+        val now = System.currentTimeMillis()
 
-    fun recordIframe(iframeUrl: String) {
-        if (!SmartInputRouter.isSafeWebUrl(iframeUrl)) return
-        if (detectedIframeSet.add(iframeUrl) && detectedIframes.size < 4) {
-            detectedIframes.add(iframeUrl)
+        val shouldReplace = when {
+            activeSniffedUrl == null -> true
+            activeSniffedUrl == mediaUrl -> false
+            fromActiveJs -> true
+            // Prefer master HLS playlist over sub-variant or direct clip
+            score > activeSniffedScore + 10 -> true
+            // If user scrolled/switched to a new video of similar type (master playlist or MP4), replace with the newest playing stream!
+            score >= activeSniffedScore - 5 && (now - activeSniffedAtMs > 1800L) -> true
+            else -> false
+        }
+
+        if (shouldReplace) {
+            activeSniffedUrl = mediaUrl
+            activeSniffedScore = score
+            activeSniffedAtMs = now
         }
     }
 
@@ -519,7 +611,6 @@ fun InAppBrowserOverlay(
     }
 
     fun triggerAnalyzeVideoInSheet(targetUrl: String) {
-        isPickerSheetOpen = false
         activeDownloadTargetUrl = targetUrl
         showDownloadSheet = true
         viewModel.analyzeUrl(
@@ -530,34 +621,17 @@ fun InAppBrowserOverlay(
     }
 
     fun openSmartVideoDownloadSheet() {
-        // Trigger an immediate fresh DOM + PerformanceResourceTiming scan
+        // Refresh the currently playing video right now before analyzing
         webViewRef.value?.evaluateJavascript("if (window.__svdReportNow) window.__svdReportNow();", null)
 
-        when {
-            // Known platform video page (YouTube, TikTok, FB, IG, etc.)
-            isKnownPlatform && primaryVideoUrl != null -> {
-                triggerAnalyzeVideoInSheet(primaryVideoUrl)
-            }
-            // Third-party website with exactly 1 sniffed direct MP4/HLS video stream
-            !isKnownPlatform && usableSniffedVideos.size == 1 -> {
-                triggerAnalyzeVideoInSheet(usableSniffedVideos.first())
-            }
-            // Third-party website with multiple sniffed video streams -> let user pick!
-            !isKnownPlatform && usableSniffedVideos.size > 1 -> {
-                isPickerSheetOpen = true
-                activeDownloadTargetUrl = ""
-                showDownloadSheet = true
-            }
-            // Visible <video> or embedded <iframe> or generic page -> scan page HTML/HLS/iframes directly!
-            hasVisibleVideoOnPage || detectedIframes.isNotEmpty() || primaryVideoUrl != null -> {
-                val target = primaryVideoUrl ?: currentUrl
-                triggerAnalyzeVideoInSheet(target)
-            }
-            // Nothing detected yet: still attempt a universal HTML/HLS scan of the current page
-            else -> {
-                triggerAnalyzeVideoInSheet(currentUrl)
-            }
-        }
+        val exactTarget: String = (if (isKnownPlatform) primaryPageVideoUrl else null)
+            ?.takeIf { it.isNotBlank() }
+            ?: activeDirectVideoUrl?.takeIf { it.isNotBlank() }
+            ?: activeSniffedUrl?.takeIf { it.isNotBlank() }
+            ?: primaryPageVideoUrl?.takeIf { it.isNotBlank() }
+            ?: activeIframeUrl?.takeIf { it.isNotBlank() }
+            ?: currentUrl
+        triggerAnalyzeVideoInSheet(exactTarget)
     }
 
     fun handleVideoOnlyDownloadListener(
@@ -566,7 +640,6 @@ fun InAppBrowserOverlay(
         mimeType: String?
     ) {
         if (!SmartInputRouter.isSafeWebUrl(url)) return
-        // STRICT VIDEO-ONLY check
         if (!SmartInputRouter.isVideoOnlyUrlOrMime(url, mimeType)) {
             Toast.makeText(
                 context,
@@ -914,22 +987,40 @@ fun InAppBrowserOverlay(
                                     }
 
                                     @JavascriptInterface
-                                    fun onMediaFound(mediaUrl: String) {
-                                        if (SmartInputRouter.isSniffableMediaStream(mediaUrl)) {
-                                            post { recordSniffedVideo(mediaUrl) }
+                                    fun onActivePlayingVideo(videoUrl: String, isDirectSrc: Boolean, isPlaying: Boolean) {
+                                        if (SmartInputRouter.isSniffableMediaStream(videoUrl)) {
+                                            val gen = pageState.generation
+                                            post {
+                                                if (gen != pageState.generation) return@post
+                                                activeIsPlaying = isPlaying
+                                                if (isDirectSrc) {
+                                                    activeDirectVideoUrl = videoUrl
+                                                } else {
+                                                    activeDirectVideoUrl = null
+                                                    recordSniffedCandidate(videoUrl, fromActiveJs = true)
+                                                }
+                                            }
                                         }
                                     }
 
                                     @JavascriptInterface
-                                    fun onIframeFound(iframeUrl: String) {
+                                    fun onActiveIframe(iframeUrl: String) {
                                         if (SmartInputRouter.isSafeWebUrl(iframeUrl)) {
-                                            post { recordIframe(iframeUrl) }
+                                            val gen = pageState.generation
+                                            post {
+                                                if (gen != pageState.generation) return@post
+                                                activeIframeUrl = iframeUrl
+                                            }
                                         }
                                     }
 
                                     @JavascriptInterface
                                     fun onHasVideoElement(hasVideo: Boolean) {
-                                        post { hasVisibleVideoOnPage = hasVideo }
+                                        val gen = pageState.generation
+                                        post {
+                                            if (gen != pageState.generation) return@post
+                                            hasVisibleVideoOnPage = hasVideo
+                                        }
                                     }
                                 },
                                 "SvdBridge"
@@ -941,16 +1032,9 @@ fun InAppBrowserOverlay(
                                     request: WebResourceRequest?
                                 ): Boolean {
                                     val url = request?.url?.toString() ?: return false
-                                    if (SmartInputRouter.isSafeWebUrl(url)) {
-                                        if (SmartInputRouter.isVideoOnlyUrlOrMime(url, null) &&
-                                            !url.contains(".m3u8", true)
-                                        ) {
-                                            view?.post { triggerAnalyzeVideoInSheet(url) }
-                                            return true
-                                        }
-                                        return false
-                                    }
-                                    return true
+                                    // Let WebView navigate/play HTTP(S) URLs normally (including direct .mp4 playback);
+                                    // attachment downloads go through setDownloadListener.
+                                    return !SmartInputRouter.isSafeWebUrl(url)
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -999,7 +1083,12 @@ fun InAppBrowserOverlay(
                                 ): android.webkit.WebResourceResponse? {
                                     val url = request?.url?.toString()
                                     if (url != null && SmartInputRouter.isSniffableMediaStream(url)) {
-                                        view?.post { recordSniffedVideo(url) }
+                                        val gen = pageState.generation
+                                        view?.post {
+                                            if (gen == pageState.generation) {
+                                                recordSniffedCandidate(url, fromActiveJs = false)
+                                            }
+                                        }
                                     }
                                     return super.shouldInterceptRequest(view, request)
                                 }
@@ -1158,11 +1247,7 @@ fun InAppBrowserOverlay(
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Text(
-                                    text = when {
-                                        detectedCount > 1 -> "Video ($detectedCount)"
-                                        hasDownloadableVideo -> "Download Video"
-                                        else -> "Scan Video"
-                                    },
+                                    text = if (hasDownloadableVideo) "Download Video" else "Scan Video",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = if (hasDownloadableVideo) ElegantDarkBg else ElegantTextSecondary,
                                     maxLines = 1,
@@ -1211,7 +1296,7 @@ fun InAppBrowserOverlay(
                         label = "Video",
                         enabled = true,
                         highlighted = hasDownloadableVideo,
-                        badgeCount = detectedCount,
+                        badgeCount = if (hasDownloadableVideo) 1 else 0,
                         onClick = { openSmartVideoDownloadSheet() },
                         testTag = "browser_bottom_download_button"
                     )
@@ -1272,58 +1357,7 @@ fun InAppBrowserOverlay(
                         .padding(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (isPickerSheetOpen && activeDownloadTargetUrl.isBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = AccentCyan)
-                            Text(
-                                text = "Detected Videos (${usableSniffedVideos.size})",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ElegantTextPrimary
-                            )
-                        }
-                        usableSniffedVideos.forEachIndexed { index, streamUrl ->
-                            val isHls = streamUrl.contains(".m3u8", true)
-                            Surface(
-                                onClick = { triggerAnalyzeVideoInSheet(streamUrl) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = ElegantDarkCard,
-                                border = BorderStroke(1.dp, if (isHls) AccentCyan.copy(alpha = 0.55f) else ElegantDarkBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.PlayCircleOutline,
-                                        contentDescription = null,
-                                        tint = AccentCyan,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isHls) "HD Video Stream #${index + 1} (HLS)" else "Direct Video #${index + 1}",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ElegantTextPrimary
-                                        )
-                                        Text(
-                                            text = streamUrl,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = ElegantTextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(Icons.Filled.Download, contentDescription = "Download", tint = AccentCyan)
-                                }
-                            }
-                        }
-                    } else {
-                        when (val state = analysisState) {
+                    when (val state = analysisState) {
                             is AnalysisUiState.Loading, is AnalysisUiState.Idle -> {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
@@ -1394,9 +1428,15 @@ fun InAppBrowserOverlay(
                                             ) {
                                                 Text("আবার চেষ্টা", fontWeight = FontWeight.Bold)
                                             }
-                                            if (sniffedVideoStreams.isNotEmpty() && sniffedVideoStreams.first() != activeDownloadTargetUrl) {
+                                            val fallbackUrl = when {
+                                                !activeSniffedUrl.isNullOrBlank() && activeSniffedUrl != activeDownloadTargetUrl -> activeSniffedUrl
+                                                !activeIframeUrl.isNullOrBlank() && activeIframeUrl != activeDownloadTargetUrl -> activeIframeUrl
+                                                currentUrl != activeDownloadTargetUrl -> currentUrl
+                                                else -> null
+                                            }
+                                            if (fallbackUrl != null) {
                                                 Button(
-                                                    onClick = { triggerAnalyzeVideoInSheet(sniffedVideoStreams.first()) },
+                                                    onClick = { triggerAnalyzeVideoInSheet(fallbackUrl) },
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = ElegantDarkBg,
                                                         contentColor = ElegantTextPrimary
@@ -1404,19 +1444,7 @@ fun InAppBrowserOverlay(
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier.height(48.dp)
                                                 ) {
-                                                    Text("Detected Stream")
-                                                }
-                                            } else if (detectedIframes.isNotEmpty() && detectedIframes.first() != activeDownloadTargetUrl) {
-                                                Button(
-                                                    onClick = { triggerAnalyzeVideoInSheet(detectedIframes.first()) },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = ElegantDarkBg,
-                                                        contentColor = ElegantTextPrimary
-                                                    ),
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    modifier = Modifier.height(48.dp)
-                                                ) {
-                                                    Text("Check Player")
+                                                    Text(if (fallbackUrl == currentUrl) "Scan Page" else "Try Player")
                                                 }
                                             }
                                         }
@@ -1483,7 +1511,6 @@ fun InAppBrowserOverlay(
                                         Text("View Downloads Queue", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                            }
                         }
                     }
                 }
