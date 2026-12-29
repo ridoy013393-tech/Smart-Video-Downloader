@@ -80,8 +80,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.6")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "11")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.8")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "13")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -108,10 +108,10 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Unified Smart Omnibox on Home: type a website (e.g. youtube.com, tiktok.com) or search keywords to browse in-app, or paste a direct video/download link to analyze & download immediately
-            - Built-in VidMate-style In-App Browser with quick site shortcuts (YouTube, TikTok, Facebook, Instagram, Google), fullscreen video playback, and smart SPA/stream video detection
-            - Floating Download Button inside the browser that lights up whenever a video is playing/detected, with an in-browser quality picker sheet (HD/SD/MP3)
-            - Includes all v1.4.5 GitHub auto-updater fixes, v1.4.4 large-file download engine improvements, and custom glowing app logo
+            - Universal Video Extractor: now extracts and downloads videos from ANY third-party website (HTML5 <video>/<source>, og:video, JSON-LD contentUrl, inline scripts, and embedded <iframe> video players)
+            - Full HLS (.m3u8) Video Downloader with selectable quality variants (1080p/720p/480p/360p), 6-worker parallel segment downloading, AES-128 decryption, and fast MP4 remuxing
+            - Browser Download option is now strictly video-only with Referer/Origin/Cookie header forwarding to bypass 403 errors on protected sites
+            - Enhanced JS player sniffing via PerformanceResourceTiming (detects JWPlayer, Video.js, Plyr, HLS.js streams automatically)
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

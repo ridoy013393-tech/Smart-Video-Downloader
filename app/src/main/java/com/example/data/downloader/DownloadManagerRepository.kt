@@ -97,6 +97,10 @@ class DownloadManagerRepository(
         SmartMultiThreadDownloader(context, okHttpClient, userSettings)
     }
 
+    private val hlsDownloader: HlsStreamDownloader by lazy {
+        HlsStreamDownloader(context, okHttpClient)
+    }
+
     // Active in-flight jobs (downloadId -> Job)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
 
@@ -517,6 +521,79 @@ class DownloadManagerRepository(
         val parentDir = targetFile.parentFile ?: FileUtils.getDownloadDirectory(context)
         if (!parentDir.exists()) {
             parentDir.mkdirs()
+        }
+
+        // Route HLS (.m3u8) video streams through the dedicated HLS segment downloader & remuxer
+        val isHlsStream = com.example.data.remote.UniversalVideoExtractor.isHlsUrl(currentEntity.downloadUrl) ||
+            currentEntity.format.equals("m3u8", ignoreCase = true)
+        if (isHlsStream) {
+            downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING, null)
+            try {
+                var lastNotifTime = System.currentTimeMillis()
+                var lastDbTime = System.currentTimeMillis()
+                val hlsOutput = hlsDownloader.downloadHlsStream(
+                    playlistUrl = currentEntity.downloadUrl,
+                    targetFile = targetFile,
+                    originalPlatformUrl = currentEntity.originalVideoUrl
+                ) { progress ->
+                    val statusMsg = if (progress.isRemuxing) "ভিডিও ফাইল প্রস্তুত করা হচ্ছে..." else null
+                    updateLiveProgress(
+                        DownloadProgressInfo(
+                            id = downloadId,
+                            downloadedBytes = progress.downloadedBytes,
+                            totalBytes = progress.totalBytesEstimate,
+                            progressPercentage = progress.percent,
+                            speedBytesPerSec = progress.speedBytesPerSec,
+                            remainingSeconds = progress.remainingSeconds,
+                            status = DownloadStatus.DOWNLOADING,
+                            errorMessage = statusMsg,
+                            isMuxing = progress.isRemuxing
+                        )
+                    )
+                    val now = System.currentTimeMillis()
+                    if (now - lastDbTime >= 3000L) {
+                        lastDbTime = now
+                        scope.launch {
+                            downloadDao.updateProgress(downloadId, progress.downloadedBytes, progress.totalBytesEstimate)
+                        }
+                    }
+                    if (now - lastNotifTime >= 1000L && userSettings.notificationsEnabled.value) {
+                        lastNotifTime = now
+                        notificationHelper.showProgressNotification(
+                            downloadId = downloadId,
+                            title = currentEntity.title,
+                            progressPercent = progress.percent,
+                            downloadedBytes = progress.downloadedBytes,
+                            totalBytes = progress.totalBytesEstimate,
+                            speedBytesPerSec = progress.speedBytesPerSec,
+                            remainingSeconds = progress.remainingSeconds,
+                            status = DownloadStatus.DOWNLOADING
+                        )
+                    }
+                }
+                val resolvedExt = hlsOutput.extension.ifBlank { "mp4" }
+                finalizeDownloadCompletion(
+                    downloadId = downloadId,
+                    entity = currentEntity.copy(format = resolvedExt, filePath = hlsOutput.absolutePath),
+                    targetFile = hlsOutput,
+                    finalBytes = hlsOutput.length()
+                )
+            } catch (e: CancellationException) {
+                val st = downloadDao.getDownloadByIdOnce(downloadId)?.status
+                if (st == DownloadStatus.DOWNLOADING) {
+                    downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED)
+                }
+                if (userSettings.notificationsEnabled.value) {
+                    notificationHelper.cancelNotification(downloadId)
+                }
+            } catch (e: Exception) {
+                updateDownloadFailed(
+                    downloadId,
+                    currentEntity.title,
+                    e.message ?: "HLS ভিডিও ডাউনলোড ব্যর্থ হয়েছে।"
+                )
+            }
+            return@withContext
         }
 
         // Check if this requires dual-stream download and merging (Separate Video & Audio Streams)

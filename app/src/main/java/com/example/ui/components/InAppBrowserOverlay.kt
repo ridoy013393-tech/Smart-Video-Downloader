@@ -2,11 +2,13 @@ package com.example.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -23,8 +25,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +47,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -55,10 +59,16 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,12 +95,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -100,6 +110,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -143,53 +154,216 @@ private val QUICK_SITES = listOf(
 private const val MOBILE_CHROME_UA =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-private const val SPA_WATCHER_JS = """
+private const val UNIVERSAL_VIDEO_WATCHER_JS = """
 (function() {
-  if (window.__svdWatcherInstalled) return;
+  if (window.__svdWatcherInstalled) {
+    if (window.__svdReportNow) window.__svdReportNow();
+    return;
+  }
   window.__svdWatcherInstalled = true;
   var lastUrl = '';
-  var lastMedia = '';
+  var lastPermalink = '';
+  var reportedMedia = {};
+  var lastHasVideo = false;
+
+  function toAbs(u) {
+    try {
+      if (!u) return '';
+      if (u.indexOf('blob:') === 0 || u.indexOf('data:') === 0) return '';
+      if (u.indexOf('//') === 0) return window.location.protocol + u;
+      if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) return u;
+      return new URL(u, window.location.href).href;
+    } catch (e) { return ''; }
+  }
+
+  function looksLikeVideoUrl(u) {
+    if (!u) return false;
+    var l = u.toLowerCase();
+    if (l.indexOf('googlevideo.com') !== -1 || l.indexOf('doubleclick') !== -1 || l.indexOf('googlesyndication') !== -1) return false;
+    if (l.indexOf('.jpg') !== -1 || l.indexOf('.png') !== -1 || l.indexOf('.webp') !== -1 || l.indexOf('.gif') !== -1 || l.indexOf('.svg') !== -1) return false;
+    if (l.indexOf('.mp3') !== -1 || l.indexOf('.m4a') !== -1 || l.indexOf('.aac') !== -1 || l.indexOf('.wav') !== -1 || l.indexOf('.ogg') !== -1) return false;
+    if (l.indexOf('.m4s') !== -1 || l.indexOf('init.mp4') !== -1 || l.indexOf('.ts?') !== -1) return false;
+    return l.indexOf('.m3u8') !== -1 ||
+           l.indexOf('.mp4') !== -1 ||
+           l.indexOf('.webm') !== -1 ||
+           l.indexOf('.mov') !== -1 ||
+           l.indexOf('.mkv') !== -1 ||
+           l.indexOf('.flv') !== -1 ||
+           l.indexOf('.3gp') !== -1 ||
+           l.indexOf('mime=video/') !== -1 ||
+           l.indexOf('/hls/') !== -1;
+  }
+
+  function isVideoPermalink(u) {
+    if (!u) return false;
+    var l = u.toLowerCase();
+    return l.indexOf('/watch?v=') !== -1 ||
+           l.indexOf('/shorts/') !== -1 ||
+           l.indexOf('/reel/') !== -1 ||
+           l.indexOf('/reels/') !== -1 ||
+           l.indexOf('/video/') !== -1 ||
+           l.indexOf('/videos/') !== -1 ||
+           l.indexOf('/p/') !== -1 ||
+           l.indexOf('/status/') !== -1 ||
+           l.indexOf('fb.watch/') !== -1 ||
+           l.indexOf('youtu.be/') !== -1 ||
+           l.indexOf('story.php') !== -1;
+  }
+
+  function emitMedia(raw) {
+    var abs = toAbs(raw);
+    if (abs && looksLikeVideoUrl(abs) && !reportedMedia[abs]) {
+      reportedMedia[abs] = true;
+      if (window.SvdBridge && window.SvdBridge.onMediaFound) {
+        window.SvdBridge.onMediaFound(abs);
+      }
+    }
+  }
+
+  function findVisibleVideoPermalink(videoEl) {
+    var cur = videoEl;
+    var depth = 0;
+    while (cur && depth < 10) {
+      if (cur.querySelectorAll) {
+        var links = cur.querySelectorAll('a[href]');
+        for (var i = 0; i < links.length; i++) {
+          var abs = toAbs(links[i].getAttribute('href'));
+          if (isVideoPermalink(abs)) return abs;
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return '';
+  }
+
   function report() {
     try {
       var href = window.location.href || '';
       if (href && href !== lastUrl) {
         lastUrl = href;
+        lastPermalink = '';
+        reportedMedia = {};
         if (window.SvdBridge && window.SvdBridge.onUrlChanged) {
           window.SvdBridge.onUrlChanged(href);
         }
       }
+
+      // 1. og:video / twitter:player:stream
+      var ogVids = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]');
+      for (var m = 0; m < ogVids.length; m++) {
+        emitMedia(ogVids[m].getAttribute('content'));
+      }
+
+      // 2. JSON-LD contentUrl
+      var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var l = 0; l < ldScripts.length; l++) {
+        var txt = ldScripts[l].textContent || '';
+        var match = txt.match(/"contentUrl"\s*:\s*"([^"]+)"/i);
+        if (match && match[1]) emitMedia(match[1]);
+      }
+
+      // 3. Canonical / og:url permalink
+      var canonical = document.querySelector('link[rel="canonical"], meta[property="og:url"]');
+      if (canonical) {
+        var cUrl = toAbs(canonical.getAttribute('href') || canonical.getAttribute('content'));
+        if (isVideoPermalink(cUrl) && cUrl !== lastPermalink) {
+          lastPermalink = cUrl;
+          if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
+            window.SvdBridge.onDetectedVideoPage(cUrl);
+          }
+        }
+      }
+
+      // 4. PerformanceResourceTiming captures HLS/MP4 network calls made by JS players!
+      if (window.performance && window.performance.getEntriesByType) {
+        var res = window.performance.getEntriesByType('resource');
+        for (var r = Math.max(0, res.length - 80); r < res.length; r++) {
+          emitMedia(res[r].name);
+        }
+      }
+
+      // 5. <video>, <source>, and data-video attributes
       var vids = document.querySelectorAll('video');
+      var hasVisible = false;
+      var bestVideo = null;
+      var bestScore = -1;
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
-        var src = v.currentSrc || v.src || '';
-        if (!src) {
-          var s = v.querySelector('source');
-          if (s && s.src) src = s.src;
+        var rect = v.getBoundingClientRect();
+        var visible = rect.width >= 100 && rect.height >= 70 && rect.bottom > 0 && rect.top < window.innerHeight;
+        if (visible) {
+          hasVisible = true;
+          var score = (!v.paused ? 1000 : 0) + (rect.width * rect.height / 10000);
+          if (score > bestScore) { bestScore = score; bestVideo = v; }
         }
-        if (src && (src.indexOf('http://') === 0 || src.indexOf('https://') === 0) && src !== lastMedia) {
-          lastMedia = src;
-          if (window.SvdBridge && window.SvdBridge.onMediaFound) {
-            window.SvdBridge.onMediaFound(src);
+        emitMedia(v.currentSrc || v.src || '');
+        emitMedia(v.getAttribute('data-src') || '');
+        var sources = v.querySelectorAll('source');
+        for (var j = 0; j < sources.length; j++) {
+          emitMedia(sources[j].getAttribute('src') || sources[j].getAttribute('data-src'));
+        }
+        if (!v.__svdBound) {
+          v.__svdBound = true;
+          v.addEventListener('play', function() { setTimeout(report, 100); });
+          v.addEventListener('loadedmetadata', function() { setTimeout(report, 100); });
+        }
+      }
+
+      // 6. Embedded <iframe> video players
+      var iframes = document.querySelectorAll('iframe[src]');
+      for (var f = 0; f < iframes.length; f++) {
+        var ifrSrc = toAbs(iframes[f].getAttribute('src'));
+        if (ifrSrc) {
+          var il = ifrSrc.toLowerCase();
+          if ((il.indexOf('embed') !== -1 || il.indexOf('player') !== -1 || il.indexOf('video') !== -1) &&
+              il.indexOf('doubleclick') === -1 && il.indexOf('ads') === -1 && il.indexOf('recaptcha') === -1) {
+            var ir = iframes[f].getBoundingClientRect();
+            if (ir.width >= 180 && ir.height >= 120) {
+              hasVisible = true;
+              if (window.SvdBridge && window.SvdBridge.onIframeFound) {
+                window.SvdBridge.onIframeFound(ifrSrc);
+              }
+            }
           }
+        }
+      }
+
+      if (bestVideo && !isVideoPermalink(href)) {
+        var foundLink = findVisibleVideoPermalink(bestVideo);
+        if (foundLink && foundLink !== lastPermalink) {
+          lastPermalink = foundLink;
+          if (window.SvdBridge && window.SvdBridge.onDetectedVideoPage) {
+            window.SvdBridge.onDetectedVideoPage(foundLink);
+          }
+        }
+      }
+
+      if (hasVisible !== lastHasVideo) {
+        lastHasVideo = hasVisible;
+        if (window.SvdBridge && window.SvdBridge.onHasVideoElement) {
+          window.SvdBridge.onHasVideoElement(hasVisible);
         }
       }
     } catch (e) {}
   }
+
+  window.__svdReportNow = report;
   window.addEventListener('popstate', report);
   window.addEventListener('hashchange', report);
+  window.addEventListener('scroll', function() { setTimeout(report, 250); }, { passive: true });
   var origPush = history.pushState;
-  history.pushState = function() {
-    var r = origPush.apply(this, arguments);
-    setTimeout(report, 150);
-    return r;
-  };
+  history.pushState = function() { var r = origPush.apply(this, arguments); setTimeout(report, 150); return r; };
   var origReplace = history.replaceState;
-  history.replaceState = function() {
-    var r = origReplace.apply(this, arguments);
-    setTimeout(report, 150);
-    return r;
-  };
-  setInterval(report, 750);
+  history.replaceState = function() { var r = origReplace.apply(this, arguments); setTimeout(report, 150); return r; };
+  try {
+    var obs = new MutationObserver(function() {
+      clearTimeout(window.__svdMutT);
+      window.__svdMutT = setTimeout(report, 300);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(report, 650);
   report();
 })();
 """
@@ -215,50 +389,86 @@ fun InAppBrowserOverlay(
     val isAiTitleCleaning by viewModel.isAiTitleCleaning.collectAsStateWithLifecycle()
 
     var currentUrl by remember { mutableStateOf(SmartInputRouter.ensureHttpScheme(initialUrl)) }
+    var pageTitle by remember { mutableStateOf("") }
     var addressText by remember { mutableStateOf(currentUrl) }
     var isAddressFocused by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadErrorMessage by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
 
-    // Detected downloadable streams on the current page (for non-platform / generic video sites)
-    val sniffedStreams = remember { mutableStateListOf<String>() }
-    val sniffedSet = remember { linkedSetOf<String>() }
+    // Video-only detection signals
+    var domDetectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    var hasVisibleVideoOnPage by remember { mutableStateOf(false) }
+    val sniffedVideoStreams = remember { mutableStateListOf<String>() }
+    val sniffedVideoSet = remember { linkedSetOf<String>() }
+    val detectedIframes = remember { mutableStateListOf<String>() }
+    val detectedIframeSet = remember { linkedSetOf<String>() }
 
-    // Bottom sheet for in-browser quality picking (keeps user inside browser!)
+    // In-browser Video Quality Picker Sheet
     var showDownloadSheet by remember { mutableStateOf(false) }
     var activeDownloadTargetUrl by remember { mutableStateOf("") }
+    var isPickerSheetOpen by remember { mutableStateOf(false) }
 
     // Fullscreen HTML5 video custom view
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
 
-    // Detect if the current page is a downloadable video page OR has sniffed direct media
     val isCurrentPageDownloadable = remember(currentUrl) {
         SmartInputRouter.isDownloadableVideoPage(currentUrl)
+    }
+    val isDomPermalinkDownloadable = remember(domDetectedVideoUrl) {
+        val u = domDetectedVideoUrl
+        !u.isNullOrBlank() && SmartInputRouter.isDownloadableVideoPage(u)
     }
     val isKnownPlatform = remember(currentUrl) {
         SmartInputRouter.isKnownPlatformHost(currentUrl)
     }
-    val hasDownloadableVideo = isCurrentPageDownloadable || (!isKnownPlatform && sniffedStreams.isNotEmpty())
+
+    val primaryVideoUrl = when {
+        isCurrentPageDownloadable -> currentUrl
+        isDomPermalinkDownloadable -> domDetectedVideoUrl
+        else -> null
+    }
+
+    // For non-platform sites (or when no canonical platform video URL found), use sniffed HLS/MP4 video streams!
+    val usableSniffedVideos = if (!isKnownPlatform || primaryVideoUrl == null) {
+        sniffedVideoStreams.toList()
+    } else {
+        emptyList()
+    }
+
+    val hasDownloadableVideo = primaryVideoUrl != null ||
+        usableSniffedVideos.isNotEmpty() ||
+        hasVisibleVideoOnPage ||
+        detectedIframes.isNotEmpty()
+
     val detectedCount = when {
-        isCurrentPageDownloadable -> 1
-        !isKnownPlatform -> sniffedStreams.size
+        usableSniffedVideos.isNotEmpty() && primaryVideoUrl != null && !isKnownPlatform -> 1 + usableSniffedVideos.size
+        usableSniffedVideos.isNotEmpty() -> usableSniffedVideos.size
+        primaryVideoUrl != null -> 1
+        hasVisibleVideoOnPage || detectedIframes.isNotEmpty() -> 1
         else -> 0
     }
 
-    fun updateSniffedForNewPage(newUrl: String) {
+    fun clearPageDetections() {
+        sniffedVideoSet.clear()
+        sniffedVideoStreams.clear()
+        detectedIframeSet.clear()
+        detectedIframes.clear()
+        domDetectedVideoUrl = null
+        hasVisibleVideoOnPage = false
+    }
+
+    fun updateUrlState(newUrl: String) {
         if (!SmartInputRouter.isSafeWebUrl(newUrl)) return
         val oldDomain = SmartInputRouter.extractDisplayDomain(currentUrl)
         val newDomain = SmartInputRouter.extractDisplayDomain(newUrl)
-        val urlChanged = newUrl != currentUrl
-        if (urlChanged) {
+        if (newUrl != currentUrl) {
             if (oldDomain != newDomain || newUrl.substringBefore("?") != currentUrl.substringBefore("?")) {
-                sniffedSet.clear()
-                sniffedStreams.clear()
+                clearPageDetections()
             }
             currentUrl = newUrl
             if (!isAddressFocused) {
@@ -267,19 +477,122 @@ fun InAppBrowserOverlay(
         }
     }
 
-    fun recordSniffedMedia(mediaUrl: String) {
+    fun recordSniffedVideo(mediaUrl: String) {
         if (!SmartInputRouter.isSniffableMediaStream(mediaUrl)) return
-        if (sniffedSet.add(mediaUrl)) {
-            if (sniffedStreams.size < 8) {
-                sniffedStreams.add(0, mediaUrl)
+        if (sniffedVideoSet.add(mediaUrl)) {
+            if (sniffedVideoStreams.size < 12) {
+                // Prioritize HLS master playlists and MP4 at top of list
+                val isHighPriority = mediaUrl.contains(".m3u8", true) || mediaUrl.contains("1080") || mediaUrl.contains("720")
+                if (isHighPriority) {
+                    sniffedVideoStreams.add(0, mediaUrl)
+                } else {
+                    sniffedVideoStreams.add(mediaUrl)
+                }
             }
         }
     }
 
-    fun triggerAnalyzeInSheet(targetUrl: String) {
+    fun recordIframe(iframeUrl: String) {
+        if (!SmartInputRouter.isSafeWebUrl(iframeUrl)) return
+        if (detectedIframeSet.add(iframeUrl) && detectedIframes.size < 4) {
+            detectedIframes.add(iframeUrl)
+        }
+    }
+
+    fun getCookiesFor(targetUrl: String): String? {
+        return try {
+            CookieManager.getInstance()?.getCookie(targetUrl)
+                ?: CookieManager.getInstance()?.getCookie(currentUrl)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun loadInBrowser(url: String) {
+        val safeUrl = SmartInputRouter.ensureHttpScheme(url)
+        if (!SmartInputRouter.isSafeWebUrl(safeUrl)) return
+        loadErrorMessage = null
+        clearPageDetections()
+        currentUrl = safeUrl
+        addressText = safeUrl
+        webViewRef.value?.loadUrl(safeUrl)
+    }
+
+    fun triggerAnalyzeVideoInSheet(targetUrl: String) {
+        isPickerSheetOpen = false
         activeDownloadTargetUrl = targetUrl
         showDownloadSheet = true
-        viewModel.analyzeUrl(targetUrl)
+        viewModel.analyzeUrl(
+            url = targetUrl,
+            refererUrl = currentUrl,
+            cookieHeader = getCookiesFor(targetUrl)
+        )
+    }
+
+    fun openSmartVideoDownloadSheet() {
+        // Trigger an immediate fresh DOM + PerformanceResourceTiming scan
+        webViewRef.value?.evaluateJavascript("if (window.__svdReportNow) window.__svdReportNow();", null)
+
+        when {
+            // Known platform video page (YouTube, TikTok, FB, IG, etc.)
+            isKnownPlatform && primaryVideoUrl != null -> {
+                triggerAnalyzeVideoInSheet(primaryVideoUrl)
+            }
+            // Third-party website with exactly 1 sniffed direct MP4/HLS video stream
+            !isKnownPlatform && usableSniffedVideos.size == 1 -> {
+                triggerAnalyzeVideoInSheet(usableSniffedVideos.first())
+            }
+            // Third-party website with multiple sniffed video streams -> let user pick!
+            !isKnownPlatform && usableSniffedVideos.size > 1 -> {
+                isPickerSheetOpen = true
+                activeDownloadTargetUrl = ""
+                showDownloadSheet = true
+            }
+            // Visible <video> or embedded <iframe> or generic page -> scan page HTML/HLS/iframes directly!
+            hasVisibleVideoOnPage || detectedIframes.isNotEmpty() || primaryVideoUrl != null -> {
+                val target = primaryVideoUrl ?: currentUrl
+                triggerAnalyzeVideoInSheet(target)
+            }
+            // Nothing detected yet: still attempt a universal HTML/HLS scan of the current page
+            else -> {
+                triggerAnalyzeVideoInSheet(currentUrl)
+            }
+        }
+    }
+
+    fun handleVideoOnlyDownloadListener(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (!SmartInputRouter.isSafeWebUrl(url)) return
+        // STRICT VIDEO-ONLY check
+        if (!SmartInputRouter.isVideoOnlyUrlOrMime(url, mimeType)) {
+            Toast.makeText(
+                context,
+                "এই ডাউনলোড অপশনটি শুধুমাত্র ভিডিওর জন্য।",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val (title, ext) = SmartInputRouter.extractSuggestedFileInfo(
+            url = url,
+            contentDisposition = contentDisposition,
+            mimeType = mimeType,
+            fallbackTitle = pageTitle
+        )
+        if (url.contains(".m3u8", ignoreCase = true) || mimeType?.contains("mpegurl", true) == true) {
+            triggerAnalyzeVideoInSheet(url)
+            return
+        }
+        viewModel.startDirectBrowserDownload(
+            downloadUrl = url,
+            title = title,
+            format = ext.ifBlank { "mp4" },
+            mediaType = MediaType.VIDEO,
+            sourcePageUrl = currentUrl
+        )
+        Toast.makeText(context, "ভিডিও ডাউনলোড শুরু হয়েছে: $title.$ext", Toast.LENGTH_SHORT).show()
     }
 
     fun navigateFromOmnibox(raw: String) {
@@ -292,33 +605,18 @@ fun InAppBrowserOverlay(
                 viewModel.submitSmartInput(raw)
             }
             is SmartInputIntent.DirectDownload -> {
-                triggerAnalyzeInSheet(intent.url)
+                triggerAnalyzeVideoInSheet(intent.url)
             }
             is SmartInputIntent.OpenBrowser -> {
-                if (SmartInputRouter.isSafeWebUrl(intent.url)) {
-                    sniffedSet.clear()
-                    sniffedStreams.clear()
-                    currentUrl = intent.url
-                    addressText = intent.url
-                    webViewRef.value?.loadUrl(intent.url)
-                }
+                loadInBrowser(intent.url)
             }
         }
     }
 
-    // Load a new URL when re-launched from Home with a fresh token
     LaunchedEffect(launchToken) {
-        val safeUrl = SmartInputRouter.ensureHttpScheme(initialUrl)
-        if (SmartInputRouter.isSafeWebUrl(safeUrl)) {
-            sniffedSet.clear()
-            sniffedStreams.clear()
-            currentUrl = safeUrl
-            addressText = safeUrl
-            webViewRef.value?.loadUrl(safeUrl)
-        }
+        loadInBrowser(initialUrl)
     }
 
-    // Lifecycle pause/resume for WebView (stops video audio when app goes to background)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             val wv = webViewRef.value ?: return@LifecycleEventObserver
@@ -329,12 +627,9 @@ fun InAppBrowserOverlay(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Proper WebView cleanup on exit
     DisposableEffect(Unit) {
         onDispose {
             try {
@@ -353,7 +648,6 @@ fun InAppBrowserOverlay(
         }
     }
 
-    // Handle Android Back button cleanly
     BackHandler {
         when {
             showDownloadSheet -> showDownloadSheet = false
@@ -362,20 +656,17 @@ fun InAppBrowserOverlay(
                 fullscreenView = null
                 fullscreenCallback = null
             }
-            webViewRef.value?.canGoBack() == true -> {
-                webViewRef.value?.goBack()
-            }
+            webViewRef.value?.canGoBack() == true -> webViewRef.value?.goBack()
             else -> onClose()
         }
     }
 
-    // Subtle pulse animation when a downloadable video is detected
     val infiniteTransition = rememberInfiniteTransition(label = "dl_pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.07f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "dl_pulse_scale"
@@ -394,11 +685,8 @@ fun InAppBrowserOverlay(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top Browser Address & Control Bar
-            Surface(
-                color = ElegantDarkSurface,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            // Top Browser Address Bar
+            Surface(color = ElegantDarkSurface, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -406,68 +694,45 @@ fun InAppBrowserOverlay(
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Close Browser button (returns to Home)
                         IconButton(
                             onClick = onClose,
                             modifier = Modifier.testTag("browser_close_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close browser",
-                                tint = ElegantTextPrimary
-                            )
+                            Icon(Icons.Filled.Close, contentDescription = "Close browser", tint = ElegantTextPrimary)
                         }
 
-                        // Back button
-                        IconButton(
-                            onClick = {
-                                if (webViewRef.value?.canGoBack() == true) {
-                                    webViewRef.value?.goBack()
-                                }
-                            },
-                            enabled = canGoBack,
-                            modifier = Modifier.testTag("browser_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Go back",
-                                tint = if (canGoBack) ElegantTextPrimary else ElegantTextMuted.copy(alpha = 0.4f)
-                            )
-                        }
-
-                        // Editable Smart Omnibox
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = ElegantDarkBg,
                             border = BorderStroke(
                                 1.dp,
-                                if (isAddressFocused) ElegantLavender else ElegantDarkBorder
+                                when {
+                                    isAddressFocused -> ElegantLavender
+                                    hasDownloadableVideo -> AccentCyan.copy(alpha = 0.7f)
+                                    else -> ElegantDarkBorder
+                                }
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(46.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
+                                    .padding(start = 12.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = if (currentUrl.startsWith("https://", ignoreCase = true)) {
-                                        Icons.Filled.Lock
-                                    } else {
-                                        Icons.Filled.Public
-                                    },
+                                    imageVector = if (currentUrl.startsWith("https://", true)) Icons.Filled.Lock else Icons.Filled.Public,
                                     contentDescription = null,
-                                    tint = if (isCurrentPageDownloadable) AccentCyan else ElegantTextSecondary,
+                                    tint = if (hasDownloadableVideo) AccentCyan else ElegantTextSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (addressText.isEmpty()) {
                                         Text(
-                                            text = "Search or paste link",
+                                            text = "Search site or paste video link...",
                                             color = ElegantTextMuted,
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1
@@ -494,58 +759,34 @@ fun InAppBrowserOverlay(
                                             .fillMaxWidth()
                                             .onFocusChanged { state ->
                                                 isAddressFocused = state.isFocused
-                                                if (!state.isFocused) {
-                                                    addressText = currentUrl
-                                                }
+                                                if (!state.isFocused) addressText = currentUrl
                                             }
                                             .testTag("browser_address_input")
                                     )
                                 }
                                 if (isAddressFocused && addressText.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .testTag("browser_clear_address_btn"),
-                                        contentAlignment = Alignment.Center
+                                    IconButton(
+                                        onClick = { addressText = "" },
+                                        modifier = Modifier.testTag("browser_clear_address_btn")
                                     ) {
-                                        IconButton(
-                                            onClick = { addressText = "" }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Clear,
-                                                contentDescription = "Clear address",
-                                                tint = ElegantTextMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            Icons.Filled.Clear,
+                                            contentDescription = "Clear address",
+                                            tint = ElegantTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Forward button (only shown if forward history exists)
-                        if (canGoForward) {
-                            IconButton(
-                                onClick = { webViewRef.value?.goForward() },
-                                modifier = Modifier.testTag("browser_forward_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "Go forward",
-                                    tint = ElegantTextPrimary
-                                )
-                            }
-                        }
-
-                        // Reload / Stop button
                         IconButton(
                             onClick = {
                                 if (isLoading) {
                                     webViewRef.value?.stopLoading()
                                     isLoading = false
                                 } else {
+                                    loadErrorMessage = null
                                     webViewRef.value?.reload()
                                 }
                             },
@@ -553,18 +794,18 @@ fun InAppBrowserOverlay(
                         ) {
                             Icon(
                                 imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                                contentDescription = if (isLoading) "Stop loading" else "Reload",
+                                contentDescription = if (isLoading) "Stop" else "Reload",
                                 tint = ElegantTextPrimary
                             )
                         }
                     }
 
-                    // Quick Platform Shortcut Chips
+                    // Quick Site Shortcuts
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -576,11 +817,7 @@ fun InAppBrowserOverlay(
                                 onClick = {
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
-                                    sniffedSet.clear()
-                                    sniffedStreams.clear()
-                                    currentUrl = site.url
-                                    addressText = site.url
-                                    webViewRef.value?.loadUrl(site.url)
+                                    loadInBrowser(site.url)
                                 },
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (isSelected) ElegantDeepPlum else ElegantDarkBg,
@@ -593,10 +830,7 @@ fun InAppBrowserOverlay(
                                     .height(34.dp)
                                     .testTag("browser_quick_${site.label.lowercase()}")
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                                     Text(
                                         text = site.label,
                                         style = MaterialTheme.typography.labelSmall.copy(
@@ -611,15 +845,12 @@ fun InAppBrowserOverlay(
                         }
                     }
 
-                    // Progress Bar
                     if (isLoading && pageProgress in 1..99) {
                         LinearProgressIndicator(
                             progress = { pageProgress / 100f },
                             color = AccentCyan,
                             trackColor = ElegantDarkBorder,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
+                            modifier = Modifier.fillMaxWidth().height(2.5.dp)
                         )
                     } else {
                         HorizontalDivider(thickness = 1.dp, color = ElegantDarkBorder.copy(alpha = 0.6f))
@@ -627,7 +858,7 @@ fun InAppBrowserOverlay(
                 }
             }
 
-            // Main WebView Container + Floating VidMate-Style Download Button
+            // Main WebView Container + Video-Only Floating Download Pill
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -652,6 +883,8 @@ fun InAppBrowserOverlay(
                                 setSupportZoom(true)
                                 builtInZoomControls = true
                                 displayZoomControls = false
+                                setSupportMultipleWindows(true)
+                                javaScriptCanOpenWindowsAutomatically = true
                                 userAgentString = MOBILE_CHROME_UA
                                 cacheMode = WebSettings.LOAD_DEFAULT
                             }
@@ -659,20 +892,44 @@ fun InAppBrowserOverlay(
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
+                            // Video-only DownloadListener
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                post { handleVideoOnlyDownloadListener(url, contentDisposition, mimeType) }
+                            }
+
                             addJavascriptInterface(
                                 object {
                                     @JavascriptInterface
                                     fun onUrlChanged(url: String) {
-                                        if (SmartInputRouter.isSafeWebUrl(url)) {
-                                            post { updateSniffedForNewPage(url) }
+                                        if (SmartInputRouter.isSafeWebUrl(url)) post { updateUrlState(url) }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onDetectedVideoPage(videoPageUrl: String) {
+                                        if (SmartInputRouter.isSafeWebUrl(videoPageUrl) &&
+                                            SmartInputRouter.isDownloadableVideoPage(videoPageUrl)
+                                        ) {
+                                            post { domDetectedVideoUrl = videoPageUrl }
                                         }
                                     }
 
                                     @JavascriptInterface
                                     fun onMediaFound(mediaUrl: String) {
                                         if (SmartInputRouter.isSniffableMediaStream(mediaUrl)) {
-                                            post { recordSniffedMedia(mediaUrl) }
+                                            post { recordSniffedVideo(mediaUrl) }
                                         }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onIframeFound(iframeUrl: String) {
+                                        if (SmartInputRouter.isSafeWebUrl(iframeUrl)) {
+                                            post { recordIframe(iframeUrl) }
+                                        }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onHasVideoElement(hasVideo: Boolean) {
+                                        post { hasVisibleVideoOnPage = hasVideo }
                                     }
                                 },
                                 "SvdBridge"
@@ -684,25 +941,30 @@ fun InAppBrowserOverlay(
                                     request: WebResourceRequest?
                                 ): Boolean {
                                     val url = request?.url?.toString() ?: return false
-                                    // Keep HTTP/HTTPS strictly inside the in-app browser
                                     if (SmartInputRouter.isSafeWebUrl(url)) {
+                                        if (SmartInputRouter.isVideoOnlyUrlOrMime(url, null) &&
+                                            !url.contains(".m3u8", true)
+                                        ) {
+                                            view?.post { triggerAnalyzeVideoInSheet(url) }
+                                            return true
+                                        }
                                         return false
                                     }
-                                    // Block intent://, youtube://, tiktok://, market:// redirects so users stay in browser
                                     return true
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     isLoading = true
-                                    url?.let { updateSniffedForNewPage(it) }
+                                    loadErrorMessage = null
+                                    url?.let { updateUrlState(it) }
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                 }
 
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
-                                    url?.let { updateSniffedForNewPage(it) }
+                                    url?.let { updateUrlState(it) }
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                 }
@@ -711,11 +973,24 @@ fun InAppBrowserOverlay(
                                     super.onPageFinished(view, url)
                                     isLoading = false
                                     pageProgress = 100
-                                    url?.let { updateSniffedForNewPage(it) }
+                                    url?.let { updateUrlState(it) }
+                                    pageTitle = view?.title.orEmpty()
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
-                                    // Inject SPA navigation & <video> watcher
-                                    view?.evaluateJavascript(SPA_WATCHER_JS, null)
+                                    view?.evaluateJavascript(UNIVERSAL_VIDEO_WATCHER_JS, null)
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        isLoading = false
+                                        loadErrorMessage = error?.description?.toString()
+                                            ?: "পেজটি লোড করা যায়নি। ইন্টারনেট সংযোগ চেক করুন।"
+                                    }
                                 }
 
                                 override fun shouldInterceptRequest(
@@ -724,7 +999,7 @@ fun InAppBrowserOverlay(
                                 ): android.webkit.WebResourceResponse? {
                                     val url = request?.url?.toString()
                                     if (url != null && SmartInputRouter.isSniffableMediaStream(url)) {
-                                        view?.post { recordSniffedMedia(url) }
+                                        view?.post { recordSniffedVideo(url) }
                                     }
                                     return super.shouldInterceptRequest(view, request)
                                 }
@@ -735,6 +1010,45 @@ fun InAppBrowserOverlay(
                                     super.onProgressChanged(view, newProgress)
                                     pageProgress = newProgress
                                     isLoading = newProgress < 100
+                                }
+
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    super.onReceivedTitle(view, title)
+                                    if (!title.isNullOrBlank()) pageTitle = title
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: Message?
+                                ): Boolean {
+                                    val mainWebView = view ?: return false
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val tempWebView = WebView(mainWebView.context)
+                                    tempWebView.webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            v: WebView?,
+                                            req: WebResourceRequest?
+                                        ): Boolean {
+                                            val target = req?.url?.toString()
+                                            if (target != null && SmartInputRouter.isSafeWebUrl(target)) {
+                                                mainWebView.post { mainWebView.loadUrl(target) }
+                                            }
+                                            v?.destroy()
+                                            return true
+                                        }
+
+                                        override fun onPageStarted(v: WebView?, u: String?, f: Bitmap?) {
+                                            if (u != null && SmartInputRouter.isSafeWebUrl(u)) {
+                                                mainWebView.post { mainWebView.loadUrl(u) }
+                                            }
+                                            v?.destroy()
+                                        }
+                                    }
+                                    transport.webView = tempWebView
+                                    resultMsg.sendToTarget()
+                                    return true
                                 }
 
                                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -755,61 +1069,82 @@ fun InAppBrowserOverlay(
                     }
                 )
 
-                // VidMate-Style Floating Download Button
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 22.dp)
+                // Error Screen
+                if (!loadErrorMessage.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(ElegantDarkBg).padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Filled.WifiOff, contentDescription = null, tint = ElegantError, modifier = Modifier.size(48.dp))
+                            Text(
+                                text = "পেজ লোড হয়নি",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ElegantTextPrimary
+                            )
+                            Text(
+                                text = loadErrorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElegantTextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = {
+                                    loadErrorMessage = null
+                                    webViewRef.value?.reload()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = ElegantDarkBg),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("আবার চেষ্টা করুন", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Floating Video-Only Download Pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = loadErrorMessage.isNullOrBlank(),
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 14.dp)
                 ) {
                     val activeScale = if (hasDownloadableVideo) pulseScale else 1f
                     Surface(
-                        onClick = {
-                            if (isCurrentPageDownloadable) {
-                                triggerAnalyzeInSheet(currentUrl)
-                            } else if (!isKnownPlatform && sniffedStreams.isNotEmpty()) {
-                                if (sniffedStreams.size == 1) {
-                                    triggerAnalyzeInSheet(sniffedStreams.first())
-                                } else {
-                                    activeDownloadTargetUrl = ""
-                                    showDownloadSheet = true
-                                }
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "আগে যেকোনো একটি ভিডিও চালু করুন, তারপর ডাউনলোড বাটনে ট্যাপ করুন।",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        shape = CircleShape,
+                        onClick = { openSmartVideoDownloadSheet() },
+                        shape = RoundedCornerShape(28.dp),
                         shadowElevation = if (hasDownloadableVideo) 10.dp else 4.dp,
                         color = Color.Transparent,
                         border = BorderStroke(
-                            width = if (hasDownloadableVideo) 1.5.dp else 1.dp,
-                            color = if (hasDownloadableVideo) Color.White.copy(alpha = 0.7f) else ElegantDarkBorder
+                            width = 1.5.dp,
+                            color = if (hasDownloadableVideo) Color.White.copy(alpha = 0.8f) else ElegantDarkBorder
                         ),
                         modifier = Modifier
                             .scale(activeScale)
-                            .height(58.dp)
+                            .height(52.dp)
                             .testTag("browser_floating_download_button")
                     ) {
                         Box(
                             modifier = Modifier
                                 .background(
                                     if (hasDownloadableVideo) {
-                                        Brush.linearGradient(
-                                            listOf(AccentCyan, ElegantLavender)
-                                        )
+                                        Brush.linearGradient(listOf(AccentCyan, ElegantLavender))
                                     } else {
                                         Brush.linearGradient(
                                             listOf(
-                                                ElegantDarkSurface.copy(alpha = 0.88f),
-                                                ElegantDarkCard.copy(alpha = 0.88f)
+                                                ElegantDarkSurface.copy(alpha = 0.92f),
+                                                ElegantDarkCard.copy(alpha = 0.92f)
                                             )
                                         )
                                     }
                                 )
-                                .padding(horizontal = if (hasDownloadableVideo) 18.dp else 16.dp),
+                                .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
@@ -820,37 +1155,90 @@ fun InAppBrowserOverlay(
                                     imageVector = Icons.Filled.Download,
                                     contentDescription = "Download video",
                                     tint = if (hasDownloadableVideo) ElegantDarkBg else ElegantTextSecondary,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                if (hasDownloadableVideo) {
-                                    Text(
-                                        text = if (detectedCount > 1) "Download ($detectedCount)" else "Download",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = FontWeight.ExtraBold
-                                        ),
-                                        color = ElegantDarkBg,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                Text(
+                                    text = when {
+                                        detectedCount > 1 -> "Video ($detectedCount)"
+                                        hasDownloadableVideo -> "Download Video"
+                                        else -> "Scan Video"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (hasDownloadableVideo) ElegantDarkBg else ElegantTextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
                 }
             }
+
+            // Bottom Browser Action Bar
+            HorizontalDivider(thickness = 1.dp, color = ElegantDarkBorder.copy(alpha = 0.8f))
+            Surface(color = ElegantDarkSurface, modifier = Modifier.fillMaxWidth().height(58.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BrowserBottomNavButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        label = "Back",
+                        enabled = canGoBack,
+                        highlighted = false,
+                        onClick = { webViewRef.value?.goBack() },
+                        testTag = "browser_back_button"
+                    )
+                    BrowserBottomNavButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        label = "Forward",
+                        enabled = canGoForward,
+                        highlighted = false,
+                        onClick = { webViewRef.value?.goForward() },
+                        testTag = "browser_forward_button"
+                    )
+                    BrowserBottomNavButton(
+                        icon = Icons.Filled.Home,
+                        label = "Home",
+                        enabled = true,
+                        highlighted = false,
+                        onClick = onClose,
+                        testTag = "browser_home_button"
+                    )
+                    BrowserBottomNavButton(
+                        icon = Icons.Filled.Download,
+                        label = "Video",
+                        enabled = true,
+                        highlighted = hasDownloadableVideo,
+                        badgeCount = detectedCount,
+                        onClick = { openSmartVideoDownloadSheet() },
+                        testTag = "browser_bottom_download_button"
+                    )
+                    BrowserBottomNavButton(
+                        icon = Icons.Filled.FolderOpen,
+                        label = "Queue",
+                        enabled = true,
+                        highlighted = false,
+                        onClick = {
+                            onClose()
+                            onOpenDownloadsTab()
+                        },
+                        testTag = "browser_queue_button"
+                    )
+                }
+            }
         }
 
-        // Fullscreen HTML5 video view overlay (when user maximizes a video inside WebView)
-        AnimatedVisibility(
+        // Fullscreen HTML5 video view
+        androidx.compose.animation.AnimatedVisibility(
             visible = fullscreenView != null,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(150))
         ) {
             fullscreenView?.let { customView ->
                 AndroidView(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
                             (customView.parent as? ViewGroup)?.removeView(customView)
@@ -867,7 +1255,7 @@ fun InAppBrowserOverlay(
             }
         }
 
-        // In-Browser Quality Picker Bottom Sheet (so users pick HD/SD/MP3 without leaving the video!)
+        // In-Browser VIDEO-ONLY Download / Quality Picker Bottom Sheet
         if (showDownloadSheet) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -881,49 +1269,44 @@ fun InAppBrowserOverlay(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 24.dp),
+                        .padding(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Case 1: Multiple sniffed direct streams on generic website
-                    if (activeDownloadTargetUrl.isBlank() && sniffedStreams.isNotEmpty()) {
+                    if (isPickerSheetOpen && activeDownloadTargetUrl.isBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.VideoLibrary,
-                                contentDescription = null,
-                                tint = AccentCyan
-                            )
+                            Icon(Icons.Filled.VideoLibrary, contentDescription = null, tint = AccentCyan)
                             Text(
-                                text = "Detected Videos (${sniffedStreams.size})",
+                                text = "Detected Videos (${usableSniffedVideos.size})",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = ElegantTextPrimary
                             )
                         }
-                        sniffedStreams.forEachIndexed { index, streamUrl ->
+                        usableSniffedVideos.forEachIndexed { index, streamUrl ->
+                            val isHls = streamUrl.contains(".m3u8", true)
                             Surface(
-                                onClick = { triggerAnalyzeInSheet(streamUrl) },
+                                onClick = { triggerAnalyzeVideoInSheet(streamUrl) },
                                 shape = RoundedCornerShape(14.dp),
                                 color = ElegantDarkCard,
-                                border = BorderStroke(1.dp, ElegantDarkBorder),
+                                border = BorderStroke(1.dp, if (isHls) AccentCyan.copy(alpha = 0.55f) else ElegantDarkBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Download,
+                                        Icons.Filled.PlayCircleOutline,
                                         contentDescription = null,
-                                        tint = AccentCyan
+                                        tint = AccentCyan,
+                                        modifier = Modifier.size(26.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Detected Video #${index + 1}",
+                                            text = if (isHls) "HD Video Stream #${index + 1} (HLS)" else "Direct Video #${index + 1}",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = ElegantTextPrimary
                                         )
@@ -935,17 +1318,15 @@ fun InAppBrowserOverlay(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Icon(Icons.Filled.Download, contentDescription = "Download", tint = AccentCyan)
                                 }
                             }
                         }
                     } else {
-                        // Case 2: Analyzing or showing VideoResultCard for the active video URL
                         when (val state = analysisState) {
                             is AnalysisUiState.Loading, is AnalysisUiState.Idle -> {
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 28.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -955,7 +1336,7 @@ fun InAppBrowserOverlay(
                                         modifier = Modifier.size(36.dp)
                                     )
                                     Text(
-                                        text = "ভিডিও কোয়ালিটি চেক করা হচ্ছে...",
+                                        text = "ভিডিও খোঁজা ও কোয়ালিটি চেক করা হচ্ছে...",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = ElegantTextPrimary
                                     )
@@ -981,26 +1362,28 @@ fun InAppBrowserOverlay(
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Filled.ErrorOutline,
-                                                contentDescription = null,
-                                                tint = ElegantError
-                                            )
+                                            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = ElegantError)
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "Could Not Extract Video",
+                                                text = "এই পেজে কোনো ভিডিও পাওয়া যায়নি",
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = ElegantOnErrorContainer
                                             )
                                         }
                                         Text(
-                                            text = state.message,
+                                            text = "ভিডিওটি প্লে করে আবার চেষ্টা করুন, অথবা নিচের বাটন থেকে ডিটেক্টেড স্ট্রিম/আইফ্রেম চেষ্টা করুন।",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = ElegantOnErrorContainer.copy(alpha = 0.9f)
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(
-                                                onClick = { viewModel.analyzeUrl(activeDownloadTargetUrl) },
+                                                onClick = {
+                                                    viewModel.analyzeUrl(
+                                                        activeDownloadTargetUrl,
+                                                        refererUrl = currentUrl,
+                                                        cookieHeader = getCookiesFor(activeDownloadTargetUrl)
+                                                    )
+                                                },
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = ElegantError,
                                                     contentColor = ElegantErrorContainer
@@ -1009,11 +1392,11 @@ fun InAppBrowserOverlay(
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                                 modifier = Modifier.height(48.dp)
                                             ) {
-                                                Text("Try Again", fontWeight = FontWeight.Bold)
+                                                Text("আবার চেষ্টা", fontWeight = FontWeight.Bold)
                                             }
-                                            if (sniffedStreams.isNotEmpty() && isKnownPlatform) {
+                                            if (sniffedVideoStreams.isNotEmpty() && sniffedVideoStreams.first() != activeDownloadTargetUrl) {
                                                 Button(
-                                                    onClick = { triggerAnalyzeInSheet(sniffedStreams.first()) },
+                                                    onClick = { triggerAnalyzeVideoInSheet(sniffedVideoStreams.first()) },
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = ElegantDarkBg,
                                                         contentColor = ElegantTextPrimary
@@ -1021,7 +1404,19 @@ fun InAppBrowserOverlay(
                                                     shape = RoundedCornerShape(10.dp),
                                                     modifier = Modifier.height(48.dp)
                                                 ) {
-                                                    Text("Try Direct Stream")
+                                                    Text("Detected Stream")
+                                                }
+                                            } else if (detectedIframes.isNotEmpty() && detectedIframes.first() != activeDownloadTargetUrl) {
+                                                Button(
+                                                    onClick = { triggerAnalyzeVideoInSheet(detectedIframes.first()) },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = ElegantDarkBg,
+                                                        contentColor = ElegantTextPrimary
+                                                    ),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text("Check Player")
                                                 }
                                             }
                                         }
@@ -1030,48 +1425,63 @@ fun InAppBrowserOverlay(
                             }
 
                             is AnalysisUiState.Success -> {
-                                VideoResultCard(
-                                    metadata = state.metadata,
-                                    initialFilter = MediaType.VIDEO,
-                                    isCleaningTitle = isAiTitleCleaning,
-                                    onAiCleanTitle = { rawTitle, onResult ->
-                                        viewModel.cleanTitleWithAi(rawTitle, onResult)
-                                    },
-                                    onAiSummaryClick = { title, author, platform ->
-                                        viewModel.summarizeVideoWithAi(title, author, platform)
-                                    },
-                                    onDownloadOptionClick = { updatedMetadata, option ->
-                                        viewModel.startDownload(updatedMetadata, option)
-                                        Toast.makeText(
-                                            context,
-                                            "ডাউনলোড শুরু হয়েছে! Downloads ট্যাবে প্রোগ্রেস দেখুন।",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        scope.launch {
-                                            sheetState.hide()
-                                            showDownloadSheet = false
-                                        }
+                                // Strictly VIDEO-ONLY inside the browser download sheet!
+                                val videoOnlyFormats = state.metadata.availableFormats.filter {
+                                    it.mediaType == MediaType.VIDEO
+                                }
+                                if (videoOnlyFormats.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = ElegantDarkCard,
+                                        border = BorderStroke(1.dp, ElegantDarkBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "এই লিংকে কোনো ভিডিও ফরম্যাট পাওয়া যায়নি (এই অপশনটি শুধুমাত্র ভিডিও ডাউনলোডের জন্য)।",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = ElegantTextSecondary,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
                                     }
-                                )
-                                Button(
-                                    onClick = {
-                                        showDownloadSheet = false
-                                        onClose()
-                                        onOpenDownloadsTab()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = ElegantDarkCard,
-                                        contentColor = ElegantLavender
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Text(
-                                        text = "View Downloads Queue",
-                                        fontWeight = FontWeight.SemiBold
+                                } else {
+                                    VideoResultCard(
+                                        metadata = state.metadata.copy(availableFormats = videoOnlyFormats),
+                                        initialFilter = MediaType.VIDEO,
+                                        isCleaningTitle = isAiTitleCleaning,
+                                        onAiCleanTitle = { rawTitle, onResult ->
+                                            viewModel.cleanTitleWithAi(rawTitle, onResult)
+                                        },
+                                        onAiSummaryClick = { title, author, platform ->
+                                            viewModel.summarizeVideoWithAi(title, author, platform)
+                                        },
+                                        onDownloadOptionClick = { updatedMetadata, option ->
+                                            viewModel.startDownload(updatedMetadata, option)
+                                            Toast.makeText(
+                                                context,
+                                                "ভিডিও ডাউনলোড শুরু হয়েছে! Queue বাটনে প্রোগ্রেস দেখুন।",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            scope.launch {
+                                                sheetState.hide()
+                                                showDownloadSheet = false
+                                            }
+                                        }
                                     )
+                                    Button(
+                                        onClick = {
+                                            showDownloadSheet = false
+                                            onClose()
+                                            onOpenDownloadsTab()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ElegantDarkCard,
+                                            contentColor = ElegantLavender
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text("View Downloads Queue", fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
@@ -1079,5 +1489,62 @@ fun InAppBrowserOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BrowserBottomNavButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    badgeCount: Int = 0
+) {
+    val tintColor = when {
+        highlighted -> AccentCyan
+        enabled -> ElegantTextPrimary
+        else -> ElegantTextMuted.copy(alpha = 0.35f)
+    }
+
+    Column(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(52.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (badgeCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge(containerColor = AccentCyan, contentColor = ElegantDarkBg) {
+                        Text(
+                            text = if (badgeCount > 9) "9+" else "$badgeCount",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            ) {
+                Icon(imageVector = icon, contentDescription = label, tint = tintColor, modifier = Modifier.size(22.dp))
+            }
+        } else {
+            Icon(imageVector = icon, contentDescription = label, tint = tintColor, modifier = Modifier.size(22.dp))
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = tintColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }

@@ -463,7 +463,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         submitSmartInput(_inputUrl.value)
     }
 
-    fun analyzeUrl(url: String) {
+    fun analyzeUrl(
+        url: String,
+        refererUrl: String? = null,
+        cookieHeader: String? = null
+    ) {
         val trimmed = url.trim()
         if (trimmed.isBlank()) {
             _analysisState.value = AnalysisUiState.Error("অনুগ্রহ করে একটি সঠিক ভিডিও লিংক দিন।")
@@ -489,7 +493,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             _analysisState.value = AnalysisUiState.Loading
-            val result = videoRepo.analyzeVideoUrl(trimmed)
+            val result = videoRepo.analyzeVideoUrl(
+                url = trimmed,
+                refererUrl = refererUrl,
+                cookieHeader = cookieHeader
+            )
             when (result) {
                 is VideoAnalysisResult.Success -> {
                     // Show video options so user can choose HD, Normal, or Audio
@@ -565,6 +573,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             downloadManager.enqueueDownload(video, option)
         }
+    }
+
+    /**
+     * Enqueues a direct media file triggered by the in-app browser's DownloadListener
+     * directly into the turbo multi-threaded download engine.
+     */
+    fun startDirectBrowserDownload(
+        downloadUrl: String,
+        title: String,
+        format: String,
+        mediaType: MediaType,
+        sourcePageUrl: String
+    ) {
+        val safeUrl = downloadUrl.trim()
+        if (!SmartInputRouter.isSafeWebUrl(safeUrl)) return
+        val ext = format.ifBlank { if (mediaType == MediaType.AUDIO) "mp3" else "mp4" }
+        val domain = SmartInputRouter.extractDisplayDomain(sourcePageUrl.ifBlank { safeUrl })
+        val option = MediaQualityOption(
+            quality = if (mediaType == MediaType.AUDIO) "Audio (${ext.uppercase()})" else "Direct (${ext.uppercase()})",
+            downloadUrl = safeUrl,
+            audioUrl = null,
+            format = ext,
+            fileSize = "Direct File",
+            mediaType = mediaType,
+            hasAudio = true
+        )
+        val metadata = VideoMetadata(
+            originalUrl = safeUrl,
+            title = title.ifBlank { "Browser Download" },
+            thumbnailUrl = null,
+            duration = null,
+            sourcePlatform = domain,
+            author = "In-App Browser",
+            availableFormats = listOf(option),
+            rawJson = ""
+        )
+        startDownload(metadata, option)
     }
 
     fun pauseDownload(id: Long) {

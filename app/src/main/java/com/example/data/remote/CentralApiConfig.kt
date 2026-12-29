@@ -61,8 +61,26 @@ object CentralApiConfig {
             }
             originalPlatformUrl != null && (originalPlatformUrl.startsWith("http://") || originalPlatformUrl.startsWith("https://")) -> {
                 headers["Referer"] = originalPlatformUrl
+                try {
+                    val uri = android.net.Uri.parse(originalPlatformUrl)
+                    val s = uri.scheme
+                    val h = uri.host
+                    if (!s.isNullOrBlank() && !h.isNullOrBlank()) {
+                        headers["Origin"] = "$s://$h"
+                    }
+                } catch (_: Exception) {}
             }
         }
+
+        // Forward browser session cookies safely for third-party / protected video CDNs
+        try {
+            val cookie = android.webkit.CookieManager.getInstance()?.getCookie(streamUrl)
+                ?: originalPlatformUrl?.let { android.webkit.CookieManager.getInstance()?.getCookie(it) }
+            if (!cookie.isNullOrBlank()) {
+                headers["Cookie"] = cookie
+            }
+        } catch (_: Exception) {}
+
         return headers
     }
 

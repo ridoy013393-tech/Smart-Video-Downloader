@@ -1,7 +1,10 @@
 package com.example.util
 
-import java.net.URI
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 
 /**
  * Classifies what the user typed or pasted into the unified Home / Browser omnibox.
@@ -47,7 +50,7 @@ object SmartInputRouter {
 
     private val KNOWN_VIDEO_PLATFORM_HOSTS = listOf(
         "youtube.com", "youtu.be", "youtube-nocookie.com",
-        "tiktok.com", "douyin.com",
+        "tiktok.com", "douyin.com", "capcut.com",
         "facebook.com", "fb.watch", "fb.com", "fb.gg",
         "instagram.com",
         "twitter.com", "x.com",
@@ -138,40 +141,125 @@ object SmartInputRouter {
      */
     fun isDirectMediaFileUrl(url: String): Boolean {
         val uri = safeParseUri(url) ?: return false
-        val path = (uri.path ?: "").lowercase()
+        val path = (uri.path ?: "").lowercase(Locale.ROOT)
         val ext = path.substringAfterLast('.', "").substringBefore('?')
         return ext.isNotBlank() && ext in DIRECT_MEDIA_EXTENSIONS
     }
 
+    fun isAudioMediaUrlOrMime(url: String, mimeType: String? = null): Boolean {
+        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+        if (mime.startsWith("audio/")) return true
+        val uri = safeParseUri(url) ?: return false
+        val path = (uri.path ?: "").lowercase(Locale.ROOT)
+        val ext = path.substringAfterLast('.', "")
+        return ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma")
+    }
+
+    fun isVideoOrAudioMime(url: String, mimeType: String?): Boolean {
+        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+        if (mime.startsWith("video/") || mime.startsWith("audio/")) return true
+        if (mime.contains("mpegurl") || mime.contains("octet-stream") && isDirectMediaFileUrl(url)) return true
+        return isDirectMediaFileUrl(url)
+    }
+
+    fun extractSuggestedFileInfo(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        fallbackTitle: String? = null
+    ): Pair<String, String> {
+        var rawName = ""
+        if (!contentDisposition.isNullOrBlank()) {
+            val idx = contentDisposition.indexOf("filename=", ignoreCase = true)
+            if (idx != -1) {
+                rawName = contentDisposition.substring(idx + 9)
+                    .substringBefore(";")
+                    .trim()
+                    .trim('"', '\'')
+            }
+        }
+        if (rawName.isBlank()) {
+            val pathName = safeParseUri(url)?.lastPathSegment.orEmpty()
+            if (pathName.isNotBlank()) {
+                rawName = try {
+                    URLDecoder.decode(pathName, "UTF-8")
+                } catch (_: Exception) {
+                    pathName
+                }
+            }
+        }
+        var ext = if (rawName.contains('.')) {
+            rawName.substringAfterLast('.').lowercase(Locale.ROOT).take(6)
+        } else {
+            ""
+        }
+        if (ext.isBlank() && !mimeType.isNullOrBlank()) {
+            ext = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mimeType.substringBefore(';').trim())
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+        }
+        if (ext.isBlank()) {
+            ext = if (isAudioMediaUrlOrMime(url, mimeType)) "mp3" else "mp4"
+        }
+        val baseTitle = rawName.substringBeforeLast('.')
+            .ifBlank { fallbackTitle?.trim().orEmpty() }
+            .ifBlank { "Browser Download" }
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .trim()
+        return baseTitle to ext
+    }
+
+    fun isVideoOnlyUrlOrMime(url: String, mimeType: String? = null): Boolean {
+        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+        if (mime.startsWith("audio/")) return false
+        if (mime.startsWith("image/") || mime.startsWith("text/") || mime.contains("pdf") || mime.contains("zip") || mime.contains("android.package")) {
+            return false
+        }
+        if (mime.startsWith("video/") || mime.contains("mpegurl")) return true
+
+        val uri = safeParseUri(url) ?: return false
+        val path = (uri.path ?: "").lowercase(Locale.ROOT)
+        val ext = path.substringAfterLast('.', "")
+        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma")) return false
+        return ext in setOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "flv", "m4v", "m3u8", "m3u")
+    }
+
     /**
-     * Returns true if a URL intercepted inside WebView looks like a downloadable standalone video/audio stream.
+     * Returns true if a URL intercepted inside WebView looks like a downloadable VIDEO stream
+     * (strictly excludes audio-only, ads, thumbnails, chunks, and non-video files).
      */
     fun isSniffableMediaStream(url: String): Boolean {
         if (!isSafeWebUrl(url)) return false
-        val lower = url.lowercase()
+        val lower = url.lowercase(Locale.ROOT)
 
         if (AD_OR_TRACKING_HOSTS.any { lower.contains(it) }) return false
-        // Skip YouTube adaptive fragment URLs and chunk segments (platform page URL is used instead)
+        // Skip YouTube adaptive fragment URLs (canonical YouTube watch URL is used instead)
         if (lower.contains("googlevideo.com") || lower.contains("/videoplayback")) return false
         if (lower.contains("byteoversea") || lower.contains("ibyteimg")) return false
-        if (lower.contains(".m4s") || lower.contains("segment") || lower.contains("init.mp4")) return false
+        if (lower.contains(".m4s") || lower.contains("segment") || lower.contains("init.mp4") || lower.contains("blank.mp4")) return false
 
         val uri = safeParseUri(url) ?: return false
-        val path = (uri.path ?: "").lowercase()
+        val path = (uri.path ?: "").lowercase(Locale.ROOT)
         val ext = path.substringAfterLast('.', "")
         if (ext in IGNORED_SNIFF_EXTENSIONS) return false
+        // Strictly video-only (exclude standalone audio files)
+        if (ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "ts")) return false
 
-        if (ext in setOf("mp4", "m3u8", "webm", "mov", "mkv", "mp3", "m4a", "aac")) {
-            // Skip tiny HLS chunk playlists or .ts segments
-            if (ext == "ts") return false
+        if (ext in setOf("mp4", "m3u8", "m3u", "webm", "mov", "mkv", "flv", "3gp", "m4v")) {
             return true
         }
 
-        // Common query-parameter mime hints
-        val query = (uri.query ?: "").lowercase()
-        if ((query.contains("mime=video/mp4") || query.contains("mime=audio/mp4")) &&
-            !lower.contains("range=")
-        ) {
+        // HLS playlist / video CDN URL hints without extension in path
+        if (lower.contains(".m3u8?") || lower.contains("master.m3u8") || lower.contains("index.m3u8")) {
+            return true
+        }
+        val query = (uri.query ?: "").lowercase(Locale.ROOT)
+        if ((query.contains("mime=video/") || query.contains("type=video/")) && !lower.contains("range=")) {
+            return true
+        }
+        if ((path.contains("/hls/") || path.contains("/playlist")) && !lower.contains("audio")) {
             return true
         }
 
@@ -185,9 +273,13 @@ object SmartInputRouter {
     fun isDownloadableVideoPage(url: String): Boolean {
         if (!isSafeWebUrl(url)) return false
         val uri = safeParseUri(url) ?: return false
-        val host = (uri.host ?: "").lowercase().removePrefix("www.").removePrefix("m.").removePrefix("mobile.")
-        val path = (uri.path ?: "").lowercase().trimEnd('/')
-        val query = (uri.query ?: "").lowercase()
+        val host = (uri.host ?: "").lowercase(Locale.ROOT)
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .removePrefix("mobile.")
+            .removePrefix("web.")
+        val path = (uri.path ?: "").lowercase(Locale.ROOT).trimEnd('/')
+        val query = (uri.query ?: "").lowercase(Locale.ROOT)
 
         if (isDirectMediaFileUrl(url)) return true
 
@@ -196,23 +288,25 @@ object SmartInputRouter {
             return path.length > 1
         }
         if (host == "youtube.com" || host == "youtube-nocookie.com" || host == "music.youtube.com") {
-            if (path == "/watch" && query.contains("v=")) return true
+            if (path == "/watch" && (query.contains("v=") || !uri.getQueryParameter("v").isNullOrBlank())) return true
             if (path.startsWith("/shorts/") && path.removePrefix("/shorts/").isNotBlank()) return true
             if (path.startsWith("/live/") && path.removePrefix("/live/").isNotBlank()) return true
             if (path.startsWith("/embed/") && path.removePrefix("/embed/").isNotBlank()) return true
+            if (path.startsWith("/v/") && path.removePrefix("/v/").isNotBlank()) return true
             return false
         }
 
-        // TikTok
+        // TikTok / Douyin / CapCut
         if (host == "vt.tiktok.com" || host == "vm.tiktok.com") {
             return path.length > 1
         }
-        if (host == "tiktok.com") {
+        if (host == "tiktok.com" || host == "douyin.com") {
             if (path.contains("/video/") || path.contains("/photo/")) return true
             if (path.startsWith("/t/") && path.removePrefix("/t/").isNotBlank()) return true
             if (path.startsWith("/v/") && path.removePrefix("/v/").isNotBlank()) return true
             return false
         }
+        if (host == "capcut.com" && (path.contains("/t/") || path.contains("/template"))) return true
 
         // Facebook
         if (host == "fb.watch") {
@@ -223,18 +317,20 @@ object SmartInputRouter {
             if (path.startsWith("/reels/") && path.removePrefix("/reels/").isNotBlank()) return true
             if (path.contains("/videos/")) return true
             if (path.startsWith("/share/v/") || path.startsWith("/share/r/")) return true
+            if (path.startsWith("/share/") && path.removePrefix("/share/").isNotBlank()) return true
             if (path == "/watch" && query.contains("v=")) return true
+            if (path.startsWith("/watch/live") && query.contains("v=")) return true
             if (path == "/story.php" && query.contains("story_fbid=")) return true
             if (path == "/video.php" && query.contains("v=")) return true
+            if (path == "/plugins/video.php" && query.contains("href=")) return true
             return false
         }
 
         // Instagram
         if (host == "instagram.com") {
-            if (path.startsWith("/reel/") && path.removePrefix("/reel/").isNotBlank()) return true
-            if (path.startsWith("/reels/") && path.removePrefix("/reels/").isNotBlank()) return true
-            if (path.startsWith("/p/") && path.removePrefix("/p/").isNotBlank()) return true
-            if (path.startsWith("/tv/") && path.removePrefix("/tv/").isNotBlank()) return true
+            if (path.contains("/reel/") || path.contains("/reels/")) return true
+            if (path.contains("/p/") || path.contains("/tv/")) return true
+            if (path.startsWith("/share/reel/") || path.startsWith("/share/p/")) return true
             return false
         }
 
@@ -286,17 +382,18 @@ object SmartInputRouter {
 
     fun extractDisplayDomain(url: String): String {
         val host = extractHost(url) ?: return url
-        return host.removePrefix("www.").removePrefix("m.")
+        return host.removePrefix("www.").removePrefix("m.").removePrefix("web.")
     }
 
     private fun extractHost(url: String): String? {
         val uri = safeParseUri(url) ?: return null
-        return uri.host?.lowercase()?.removePrefix("www.")
+        return uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.")
     }
 
-    private fun safeParseUri(url: String): URI? {
+    private fun safeParseUri(url: String): Uri? {
         return try {
-            URI(url.trim())
+            val trimmed = url.trim()
+            if (trimmed.isBlank()) null else Uri.parse(trimmed)
         } catch (_: Exception) {
             null
         }

@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.net.Uri
 import com.example.data.model.MediaQualityOption
 import com.example.data.model.MediaType
 import com.example.data.model.VideoMetadata
@@ -10,7 +11,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.net.UnknownHostException
@@ -33,21 +33,51 @@ class VideoInfoRepository(
         .build()
 ) {
 
-    suspend fun analyzeVideoUrl(url: String): VideoAnalysisResult = withContext(Dispatchers.IO) {
+    suspend fun analyzeVideoUrl(
+        url: String,
+        refererUrl: String? = null,
+        cookieHeader: String? = null
+    ): VideoAnalysisResult = withContext(Dispatchers.IO) {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://"))) {
             return@withContext VideoAnalysisResult.Error("অনুগ্রহ করে একটি সঠিক ভিডিও লিংক (HTTP/HTTPS) দিন।")
         }
 
-        // 1. Direct media file check (e.g. .mp4, .mp3, .mkv, .webm, .m4a direct links)
+        val isKnownMajorPlatform = isKnownMajorPlatform(trimmedUrl)
+
+        // 1. HLS (.m3u8) playlist -> parse real video quality variants (1080p/720p/480p...)
+        if (UniversalVideoExtractor.isHlsUrl(trimmedUrl)) {
+            val hlsMeta = UniversalVideoExtractor.extractHlsOptions(
+                playlistUrl = trimmedUrl,
+                refererUrl = refererUrl,
+                cookieHeader = cookieHeader
+            )
+            if (hlsMeta != null && hlsMeta.availableFormats.isNotEmpty()) {
+                return@withContext VideoAnalysisResult.Success(hlsMeta)
+            }
+        }
+
+        // 2. Direct media file check (e.g. .mp4, .mp3, .mkv, .webm, .m4a direct links)
         if (isDirectMediaUrl(trimmedUrl)) {
-            val directResult = probeDirectMedia(trimmedUrl)
+            val directResult = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
             if (directResult != null) {
                 return@withContext VideoAnalysisResult.Success(directResult)
             }
         }
 
-        // 2. High-speed Direct Native Resolver for TikTok videos (TikTok CDN direct stream)
+        // 3. For arbitrary non-major websites, run Universal HTML/HLS/Iframe video extractor first
+        if (!isKnownMajorPlatform) {
+            val universalMeta = UniversalVideoExtractor.extractFromWebpage(
+                pageUrl = trimmedUrl,
+                refererUrl = refererUrl,
+                cookieHeader = cookieHeader
+            )
+            if (universalMeta != null && universalMeta.availableFormats.isNotEmpty()) {
+                return@withContext VideoAnalysisResult.Success(universalMeta)
+            }
+        }
+
+        // 4. High-speed Direct Native Resolver for TikTok videos (TikTok CDN direct stream)
         val isTikTok = isTikTokUrl(trimmedUrl)
         if (isTikTok) {
             val tikTokDirect = resolveTikTokViaApi(trimmedUrl)
@@ -56,7 +86,7 @@ class VideoInfoRepository(
             }
         }
 
-        // 3. Query central extraction API for social/streaming platforms (YouTube, TikTok, FB, IG, etc.)
+        // 5. Query central extraction API for social/streaming platforms (YouTube, TikTok, FB, IG, etc.)
         val apiUrl = CentralApiConfig.buildApiUrl(trimmedUrl)
         val request = Request.Builder()
             .url(apiUrl)
@@ -70,28 +100,36 @@ class VideoInfoRepository(
             }
 
             if (!isSuccessful) {
-                // Before returning failure, check if the input URL itself is a direct or streaming media file
-                val fallbackDirect = probeDirectMedia(trimmedUrl)
+                // Before returning failure, try universal HTML/HLS scraper then direct media probe
+                val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
+                if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
+                    return@withContext VideoAnalysisResult.Success(universalFallback)
+                }
+                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
                 if (fallbackDirect != null) {
                     return@withContext VideoAnalysisResult.Success(fallbackDirect)
                 }
 
                 return@withContext when (code) {
-                    400, 422 -> VideoAnalysisResult.Error("এই ভিডিও লিংকটি বর্তমানে সাপোর্ট করা হচ্ছে না। (This video link is not supported)")
+                    400, 422 -> VideoAnalysisResult.Error("এই লিংকে কোনো সাপোর্টেড ভিডিও পাওয়া যায়নি।")
                     403 -> VideoAnalysisResult.Error("ভিডিওটি প্রাইভেট অথবা সার্ভারে অ্যাক্সেস নিষিদ্ধ।")
                     404 -> VideoAnalysisResult.Error("ভিডিওটি পাওয়া যায়নি বা মুছে ফেলা হয়েছে।")
                     429 -> VideoAnalysisResult.Error("অতিরিক্ত অনুরোধ পাঠানো হয়েছে, অনুগ্রহ করে একটু পর চেষ্টা করুন।")
                     500, 502, 503, 504 -> VideoAnalysisResult.Error("Server temporarily unavailable — সার্ভার সাময়িকভাবে অনুপলব্ধ।")
-                    else -> VideoAnalysisResult.Error("সার্ভার রেসপন্স কোড: $code (This video link is not supported)")
+                    else -> VideoAnalysisResult.Error("সার্ভার রেসপন্স কোড: $code (কোনো ভিডিও পাওয়া যায়নি)")
                 }
             }
 
             if (bodyString.isBlank()) {
-                val fallbackDirect = probeDirectMedia(trimmedUrl)
+                val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
+                if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
+                    return@withContext VideoAnalysisResult.Success(universalFallback)
+                }
+                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
                 if (fallbackDirect != null) {
                     return@withContext VideoAnalysisResult.Success(fallbackDirect)
                 }
-                return@withContext VideoAnalysisResult.Error("ভিডিও তথ্য পাওয়া যায়নি। (This video link is not supported)")
+                return@withContext VideoAnalysisResult.Error("ভিডিও তথ্য পাওয়া যায়নি।")
             }
 
             try {
@@ -103,25 +141,34 @@ class VideoInfoRepository(
                     }
                 }
                 if (metadata.availableFormats.isEmpty()) {
-                    val fallbackDirect = probeDirectMedia(trimmedUrl)
-                    if (fallbackDirect != null) {
+                    val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
+                    val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                    if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
+                        VideoAnalysisResult.Success(universalFallback)
+                    } else if (fallbackDirect != null) {
                         VideoAnalysisResult.Success(fallbackDirect)
                     } else {
-                        VideoAnalysisResult.Error("কোনো Download Link পাওয়া যায়নি। (This video link is not supported)")
+                        VideoAnalysisResult.Error("কোনো ডাউনলোডযোগ্য ভিডিও পাওয়া যায়নি।")
                     }
                 } else {
                     VideoAnalysisResult.Success(metadata)
                 }
             } catch (ex: IllegalStateException) {
-                val fallbackDirect = probeDirectMedia(trimmedUrl)
-                if (fallbackDirect != null) {
+                val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
+                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
+                    VideoAnalysisResult.Success(universalFallback)
+                } else if (fallbackDirect != null) {
                     VideoAnalysisResult.Success(fallbackDirect)
                 } else {
-                    VideoAnalysisResult.Error("এই ভিডিও লিংকটি বর্তমানে সাপোর্ট করা হচ্ছে না।", ex.message)
+                    VideoAnalysisResult.Error("এই লিংকটিতে কোনো ভিডিও পাওয়া যায়নি।", ex.message)
                 }
             } catch (ex: Exception) {
-                val fallbackDirect = probeDirectMedia(trimmedUrl)
-                if (fallbackDirect != null) {
+                val universalFallback = UniversalVideoExtractor.extractFromWebpage(trimmedUrl, refererUrl, cookieHeader)
+                val fallbackDirect = probeDirectMedia(trimmedUrl, refererUrl, cookieHeader)
+                if (universalFallback != null && universalFallback.availableFormats.isNotEmpty()) {
+                    VideoAnalysisResult.Success(universalFallback)
+                } else if (fallbackDirect != null) {
                     VideoAnalysisResult.Success(fallbackDirect)
                 } else {
                     VideoAnalysisResult.Error("ভিডিও প্রসেস করতে ব্যর্থ হয়েছে।", ex.localizedMessage)
@@ -160,23 +207,56 @@ class VideoInfoRepository(
 
     private fun isDirectMediaUrl(url: String): Boolean {
         val path = try {
-            URI(url).path?.lowercase(Locale.ROOT) ?: url.lowercase(Locale.ROOT)
+            Uri.parse(url).path?.lowercase(Locale.ROOT) ?: url.lowercase(Locale.ROOT)
         } catch (_: Exception) {
             url.lowercase(Locale.ROOT)
         }
         val mediaExtensions = listOf(
             ".mp4", ".webm", ".mkv", ".mov", ".avi", ".3gp", ".flv", ".m4v",
-            ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma"
+            ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".m3u8"
         )
         return mediaExtensions.any { path.endsWith(it) || path.contains("$it?") }
     }
 
-    private fun probeDirectMedia(url: String): VideoMetadata? {
-        val headRequest = Request.Builder()
+    private fun isKnownMajorPlatform(url: String): Boolean {
+        val host = try {
+            Uri.parse(url).host?.lowercase(Locale.ROOT).orEmpty().removePrefix("www.").removePrefix("m.")
+        } catch (_: Exception) {
+            ""
+        }
+        val majorHosts = listOf(
+            "youtube.com", "youtu.be", "youtube-nocookie.com",
+            "tiktok.com", "douyin.com", "capcut.com",
+            "facebook.com", "fb.watch", "fb.com", "fb.gg",
+            "instagram.com",
+            "twitter.com", "x.com",
+            "reddit.com", "v.redd.it",
+            "pinterest.com", "pin.it",
+            "vimeo.com", "dailymotion.com", "dai.ly",
+            "threads.net", "threads.com",
+            "snapchat.com", "likee.video", "kwai.com", "kw.ai",
+            "bilibili.com", "b23.tv", "soundcloud.com"
+        )
+        return majorHosts.any { host == it || host.endsWith(".$it") }
+    }
+
+    private fun probeDirectMedia(
+        url: String,
+        refererUrl: String? = null,
+        cookieHeader: String? = null
+    ): VideoMetadata? {
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", CentralApiConfig.USER_AGENT)
             .header("Range", "bytes=0-1024")
-            .build()
+        if (!refererUrl.isNullOrBlank()) {
+            reqBuilder.header("Referer", refererUrl)
+        }
+        val cookies = cookieHeader?.takeIf { it.isNotBlank() } ?: UniversalVideoExtractor.getSafeCookies(url)
+        if (!cookies.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookies)
+        }
+        val headRequest = reqBuilder.build()
 
         return try {
             val (code, contentType, contentRange, contentLength, contentDisposition, effectiveUrl) =
@@ -199,15 +279,22 @@ class VideoInfoRepository(
                 }
             }
 
-            val isMedia = contentType.startsWith("video/") ||
+            val isWebPageOrText = contentType.startsWith("text/") ||
+                contentType.contains("application/json") ||
+                contentType.contains("application/xml") ||
+                contentType.contains("application/xhtml")
+
+            val isMedia = !isWebPageOrText && (
+                contentType.startsWith("video/") ||
                     contentType.startsWith("audio/") ||
                     contentType.contains("application/octet-stream") ||
                     contentType.contains("application/x-mpegurl") ||
                     contentType.contains("application/vnd.apple.mpegurl") ||
                     isDirectMediaUrl(url) ||
                     isDirectMediaUrl(effectiveUrl)
+                )
 
-            if (!isMedia && code != 200 && code != 206) {
+            if (!isMedia || (code != 200 && code != 206)) {
                 return null
             }
 
@@ -239,7 +326,7 @@ class VideoInfoRepository(
             )
 
             val domain = try {
-                URI(effectiveUrl).host ?: "Direct Link"
+                Uri.parse(effectiveUrl).host ?: "Direct Link"
             } catch (_: Exception) {
                 "Direct Link"
             }
@@ -271,7 +358,7 @@ class VideoInfoRepository(
             }
         }
         return try {
-            val path = URI(url).path ?: ""
+            val path = Uri.parse(url).path ?: ""
             val rawName = path.substringAfterLast('/')
             if (rawName.isNotBlank()) {
                 URLDecoder.decode(rawName, StandardCharsets.UTF_8.name())

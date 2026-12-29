@@ -225,10 +225,10 @@ object ClipboardHelper {
         }
 
         return try {
-            val uri = URI(clean)
+            val uri = android.net.Uri.parse(clean)
             val host = uri.host?.trim()
             !host.isNullOrBlank() && host.contains(".")
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }

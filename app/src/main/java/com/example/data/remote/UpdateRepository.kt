@@ -571,8 +571,10 @@ class UpdateRepository(
                 }
 
                 val totalBytes = body.contentLength()
-                inputStream = body.byteStream()
-                outputStream = BufferedOutputStream(FileOutputStream(destinationFile), 256 * 1024)
+                val localIn = body.byteStream()
+                val localOut = BufferedOutputStream(FileOutputStream(destinationFile), 256 * 1024)
+                inputStream = localIn
+                outputStream = localOut
 
                 val buffer = ByteArray(128 * 1024)
                 var bytesRead: Int
@@ -580,8 +582,8 @@ class UpdateRepository(
                 var lastEmitTime = System.currentTimeMillis()
                 var bytesSinceLastEmit = 0L
 
-                while (inputStream!!.read(buffer).also { bytesRead = it } != -1) {
-                    outputStream!!.write(buffer, 0, bytesRead)
+                while (localIn.read(buffer).also { bytesRead = it } != -1) {
+                    localOut.write(buffer, 0, bytesRead)
                     totalBytesRead += bytesRead
                     bytesSinceLastEmit += bytesRead
 
@@ -606,7 +608,7 @@ class UpdateRepository(
                     }
                 }
 
-                outputStream!!.flush()
+                localOut.flush()
             }
 
             // Verify if downloaded file is a valid APK package before marking complete
