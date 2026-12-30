@@ -241,14 +241,14 @@ fun YouTubeCleanPlayerOverlay(
     var isDisposed by remember { mutableStateOf(false) }
 
     // Playback state synced from YouTube IFrame API
-    var isReady by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var isBuffering by remember { mutableStateOf(true) }
+    var isReady by remember(videoId) { mutableStateOf(false) }
+    var isPlaying by remember(videoId) { mutableStateOf(false) }
+    var isBuffering by remember(videoId) { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
     var playerTitle by remember(videoId) { mutableStateOf(initialItem?.title.orEmpty()) }
-    var currentSeconds by remember { mutableFloatStateOf(0f) }
-    var durationSeconds by remember { mutableFloatStateOf(0f) }
-    var sliderDragSeconds by remember { mutableStateOf<Float?>(null) }
+    var currentSeconds by remember(videoId) { mutableFloatStateOf(0f) }
+    var durationSeconds by remember(videoId) { mutableFloatStateOf(0f) }
+    var sliderDragSeconds by remember(videoId) { mutableStateOf<Float?>(null) }
     var playbackRate by remember { mutableFloatStateOf(1f) }
 
     // Audio-only background mode persists across lock-screen Next/Previous track switches
@@ -263,13 +263,13 @@ fun YouTubeCleanPlayerOverlay(
     var selectedQuality by remember(videoId, initialPreferredQuality) {
         mutableStateOf(initialPreferredQuality.ifBlank { "auto" })
     }
-    var activeQuality by remember { mutableStateOf("") }
-    var availableQualities by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeQuality by remember(videoId) { mutableStateOf("") }
+    var availableQualities by remember(videoId) { mutableStateOf<List<String>>(emptyList()) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
     var hasAutoAdvancedForVideo by remember(videoId) { mutableStateOf(false) }
-    var playerErrorText by remember { mutableStateOf<String?>(null) }
+    var playerErrorText by remember(videoId) { mutableStateOf<String?>(null) }
     var scrubTrackWidthPx by remember { mutableIntStateOf(0) }
     var stageWidthPx by remember { mutableIntStateOf(0) }
     val currentDurationState = rememberUpdatedState(durationSeconds)
@@ -389,6 +389,8 @@ fun YouTubeCleanPlayerOverlay(
             }
         } else {
             YouTubeAudioKeepAliveService.stop(context)
+            showPlayerControls = true
+            controlsInteractionTick += 1
         }
     }
 

@@ -457,7 +457,15 @@ class HlsStreamDownloader(
                 val safePts = if (prevPts != null && rawPts <= prevPts) prevPts + 1L else rawPts
                 lastPtsByTrack[dstTrack] = safePts
                 bufferInfo.presentationTimeUs = safePts
-                bufferInfo.flags = extractor.sampleFlags
+                val sampleFlags = extractor.sampleFlags
+                var codecFlags = 0
+                if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                }
+                if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+                    codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+                }
+                bufferInfo.flags = codecFlags
                 muxer.writeSampleData(dstTrack, buffer, bufferInfo)
                 extractor.advance()
             }
