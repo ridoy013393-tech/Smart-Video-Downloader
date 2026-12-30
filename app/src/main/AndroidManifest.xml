@@ -96,12 +96,6 @@
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
-        <!-- Telegram Bot Link Downloader Service -->
-        <service
-            android:name=".service.TelegramBotForegroundService"
-            android:foregroundServiceType="dataSync"
-            android:exported="false" />
-
         <!-- Media3 Foreground Service for Audio/Video Background Playback -->
         <service
             android:name=".service.MediaPlaybackService"

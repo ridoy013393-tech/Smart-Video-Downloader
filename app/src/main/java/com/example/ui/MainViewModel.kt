@@ -175,21 +175,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val shuffleModePref: StateFlow<Boolean> = app.userSettings.shuffleModePref
     val defaultSleepTimerMinutes: StateFlow<Int> = app.userSettings.defaultSleepTimerMinutes
 
-    // Telegram Bot Integration
-    val telegramBotManager = app.telegramBotManager
-    val telegramBotToken: StateFlow<String> = app.userSettings.telegramBotToken
-    val telegramChatId: StateFlow<String> = app.userSettings.telegramChatId
-    val telegramBotEnabled: StateFlow<Boolean> = app.userSettings.telegramBotEnabled
-    val telegramSendVideoBack: StateFlow<Boolean> = app.userSettings.telegramSendVideoBack
-    val telegramRunInBackground: StateFlow<Boolean> = app.userSettings.telegramRunInBackground
-    val telegramAutoDownload: StateFlow<Boolean> = app.userSettings.telegramAutoDownload
-    val telegramDefaultQuality: StateFlow<String> = app.userSettings.telegramDefaultQuality
-    val telegramAudioOnlyMode: StateFlow<Boolean> = app.userSettings.telegramAudioOnlyMode
-    val showTelegramInNav: StateFlow<Boolean> = app.userSettings.showTelegramInNav
-    val isTelegramPolling: StateFlow<Boolean> = telegramBotManager.isPolling
-    val telegramBotInfo: StateFlow<com.example.telegram.TelegramBotInfo?> = telegramBotManager.botInfo
-    val telegramActivityLogs: StateFlow<List<com.example.telegram.TelegramActivityLog>> = telegramBotManager.activityLogs
-
     // Room Database Flows
     val queueDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getQueueDownloads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1562,87 +1547,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetThumbnailState() {
         _thumbnailDownloadState.value = ThumbnailDownloadState.Idle
-    }
-
-    // Telegram Bot Control Methods
-    fun setTelegramBotToken(token: String) = app.userSettings.setTelegramBotToken(token)
-    fun setTelegramChatId(chatId: String) = app.userSettings.setTelegramChatId(chatId)
-
-    fun setTelegramBotEnabled(enabled: Boolean) {
-        app.userSettings.setTelegramBotEnabled(enabled)
-        if (enabled) {
-            telegramBotManager.startPolling()
-            if (app.userSettings.telegramRunInBackground.value) {
-                com.example.service.TelegramBotForegroundService.start(app)
-            }
-        } else {
-            telegramBotManager.stopPolling()
-            com.example.service.TelegramBotForegroundService.stop(app)
-        }
-    }
-
-    fun setTelegramSendVideoBack(enabled: Boolean) = app.userSettings.setTelegramSendVideoBack(enabled)
-
-    fun setTelegramRunInBackground(enabled: Boolean) {
-        app.userSettings.setTelegramRunInBackground(enabled)
-        if (enabled && app.userSettings.telegramBotEnabled.value) {
-            com.example.service.TelegramBotForegroundService.start(app)
-        } else {
-            com.example.service.TelegramBotForegroundService.stop(app)
-        }
-    }
-
-    fun setTelegramAutoDownload(enabled: Boolean) = app.userSettings.setTelegramAutoDownload(enabled)
-
-    fun setTelegramDefaultQuality(quality: String) = app.userSettings.setTelegramDefaultQuality(quality)
-
-    fun setTelegramAudioOnlyMode(enabled: Boolean) = app.userSettings.setTelegramAudioOnlyMode(enabled)
-
-    fun resetTelegramToDefaults() {
-        app.userSettings.resetTelegramToDefaults()
-        telegramBotManager.startPolling()
-    }
-
-    fun clearTelegramLogs() = telegramBotManager.clearLogs()
-
-    fun simulateTelegramLink(url: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            val result = telegramBotManager.simulateLink(url)
-            onResult(result.first, result.second)
-        }
-    }
-
-    fun setShowTelegramInNav(show: Boolean) = app.userSettings.setShowTelegramInNav(show)
-
-    fun testTelegramBotConnection(onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            val token = app.userSettings.telegramBotToken.value
-            val result = telegramBotManager.checkConnection(token)
-            result.fold(
-                onSuccess = { info ->
-                    onResult(true, "Connected to @${info.username} (${info.firstName})")
-                },
-                onFailure = { error ->
-                    onResult(false, error.localizedMessage ?: "Connection failed")
-                }
-            )
-        }
-    }
-
-    fun sendTelegramTestMessage(onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            val chatId = app.userSettings.telegramChatId.value
-            val text = "🤖 <b>Test Successful!</b>\nSmart Video Downloader Bot is connected and active.\nSend any YouTube, TikTok, or video link here to download directly to your mobile!"
-            val result = telegramBotManager.sendTextMessage(chatId, text)
-            result.fold(
-                onSuccess = {
-                    onResult(true, "Test message sent to Telegram chat ($chatId)")
-                },
-                onFailure = { error ->
-                    onResult(false, error.localizedMessage ?: "Failed to send message")
-                }
-            )
-        }
     }
 
     fun cleanTitleWithAi(rawTitle: String, onCleaned: (String) -> Unit) {

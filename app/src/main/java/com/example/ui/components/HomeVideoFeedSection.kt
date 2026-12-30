@@ -24,16 +24,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +69,6 @@ import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkCard
 import com.example.ui.theme.ElegantDarkSurface
-import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantError
 import com.example.ui.theme.ElegantLavender
 import com.example.ui.theme.ElegantTextPrimary
@@ -78,51 +84,52 @@ fun FeedCategoryChipsRow(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = isAppDarkTheme
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 0.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        items(FeedCategory.entries) { category ->
+        items(FeedCategory.entries, key = { it.name }) { category ->
             val isSelected = customQuery.isNullOrBlank() && selectedCategory == category
             val bg by animateColorAsState(
                 targetValue = if (isSelected) ElegantTextPrimary else ElegantDarkSurface,
                 label = "chip_bg"
             )
             val fg by animateColorAsState(
-                targetValue = if (isSelected) ElegantDarkBg else ElegantTextSecondary,
+                targetValue = if (isSelected) ElegantDarkBg else ElegantTextPrimary,
                 label = "chip_fg"
             )
 
             Surface(
                 onClick = { onSelectCategory(category) },
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = bg,
-                border = if (isSelected) null else BorderStroke(1.dp, ElegantDarkBorder),
+                border = if (isSelected || isDark) null else BorderStroke(0.5.dp, ElegantDarkBorder),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .height(36.dp)
+                    .height(34.dp)
                     .testTag("feed_chip_${category.name.lowercase()}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (category == FeedCategory.SHORT_CLIPS) {
                         Icon(
                             imageVector = Icons.Filled.Bolt,
                             contentDescription = null,
-                            tint = if (isSelected) Color(0xFFFF3B30) else Color(0xFFFF453A),
-                            modifier = Modifier.size(16.dp)
+                            tint = Color(0xFFFF3B30),
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                     Text(
                         text = category.label,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 12.5.sp
+                            fontSize = 13.sp
                         ),
                         color = fg,
                         maxLines = 1,
@@ -132,22 +139,22 @@ fun FeedCategoryChipsRow(
             }
         }
 
-        item {
+        item(key = "chip_refresh") {
             Surface(
                 onClick = onRefresh,
-                shape = CircleShape,
+                shape = RoundedCornerShape(8.dp),
                 color = ElegantDarkSurface,
-                border = BorderStroke(1.dp, ElegantDarkBorder),
+                border = if (isDark) null else BorderStroke(0.5.dp, ElegantDarkBorder),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .size(36.dp)
+                    .size(34.dp)
                     .testTag("feed_refresh_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = "Refresh videos",
-                        tint = ElegantLavender,
+                        tint = ElegantTextPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -161,292 +168,360 @@ fun FeedVideoCard(
     item: FeedVideoItem,
     onPlay: (FeedVideoItem) -> Unit,
     onDownload: (FeedVideoItem) -> Unit,
+    onShare: (FeedVideoItem) -> Unit = {},
+    onCopyLink: (FeedVideoItem) -> Unit = {},
+    onOpenInBrowser: (FeedVideoItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isDark = isAppDarkTheme
-    val avatarColor = rememberAvatarColor(item.author)
+    val avatarColor = remember(item.author) { getAvatarColor(item.author) }
+    var menuExpanded by remember { mutableStateOf(false) }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 2.dp),
-        border = BorderStroke(1.dp, ElegantDarkBorder),
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .background(ElegantDarkBg)
             .clickable { onPlay(item) }
             .testTag("feed_video_card_${item.videoId}")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 16:9 YouTube-style Video Thumbnail Stage
+        // Full-bleed edge-to-edge 16:9 YouTube thumbnail stage
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(ElegantDarkCard),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = item.thumbnailUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Subtle bottom gradient scrim for duration legibility
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(ElegantDarkCard),
-                contentAlignment = Alignment.Center
+                    .height(48.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.52f))
+                        )
+                    )
+            )
+
+            // Subtle frosted play indicator
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.5f),
+                modifier = Modifier.size(48.dp)
             ) {
-                AsyncImage(
-                    model = item.thumbnailUrl,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Soft bottom scrim for crisp duration/views legibility
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))
-                            )
-                        )
-                )
-
-                // Centered Play Button
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.56f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(50.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "Play video",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-
-                // Duration Badge
-                if (item.durationText.isNotBlank()) {
-                    val isLive = item.durationText.equals("LIVE", ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isLive) Color(0xFFDC2626) else Color.Black.copy(alpha = 0.82f),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 10.dp, bottom = 10.dp)
-                    ) {
-                        Text(
-                            text = item.durationText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            ),
-                            color = Color.White,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play video",
+                        tint = Color.White.copy(alpha = 0.96f),
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
             }
 
-            // Metadata Row (Channel Monogram + Title + Stats + 1-Tap Save Button)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
+            // Crisp YouTube duration pill (LIVE red or dark translucent timestamp)
+            if (item.durationText.isNotBlank()) {
+                val isLive = item.durationText.equals("LIVE", ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = if (isLive) Color(0xFFFF0000) else Color.Black.copy(alpha = 0.82f),
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(avatarColor),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 8.dp, bottom = 8.dp)
                 ) {
                     Text(
-                        text = item.author.trim().take(1).uppercase().ifBlank { "Y" },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.ExtraBold
+                        text = item.durationText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            letterSpacing = 0.2.sp
                         ),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            }
+        }
 
-                Spacer(modifier = Modifier.width(10.dp))
+        // Authentic YouTube metadata row below thumbnail
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 2.dp, top = 12.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Circular channel monogram avatar
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(avatarColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.author.trim().take(1).uppercase().ifBlank { "Y" },
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    ),
+                    color = Color.White
+                )
+            }
 
-                Column(modifier = Modifier.weight(1f)) {
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    ),
+                    color = ElegantTextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(3.dp))
+
+                val metaLine = remember(item.author, item.viewCountText, item.publishedText) {
+                    buildList {
+                        if (item.author.isNotBlank()) add(item.author)
+                        if (item.viewCountText.isNotBlank()) {
+                            val v = item.viewCountText.trim()
+                            add(if (v.contains("view", ignoreCase = true)) v else "$v views")
+                        }
+                        if (item.publishedText.isNotBlank()) add(item.publishedText)
+                    }.joinToString("  •  ")
+                }
+
+                if (metaLine.isNotBlank()) {
                     Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp
                         ),
-                        color = ElegantTextPrimary,
+                        color = ElegantTextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
 
+                // Compact likes / comments strip only when present
+                if (item.likeCountText.isNotBlank() || item.commentCountText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
-
-                    val authorLine = listOfNotNull(
-                        item.author.takeIf { it.isNotBlank() },
-                        item.publishedText.takeIf { it.isNotBlank() }
-                    ).joinToString(" • ")
-
-                    Text(
-                        text = authorLine,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = ElegantTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    val hasMetrics = item.viewCountText.isNotBlank() ||
-                        item.likeCountText.isNotBlank() ||
-                        item.commentCountText.isNotBlank()
-                    if (hasMetrics) {
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (item.viewCountText.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Visibility,
-                                        contentDescription = null,
-                                        tint = AccentCyan.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = item.viewCountText.replace(" views", "", ignoreCase = true),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = ElegantTextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (item.likeCountText.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ThumbUp,
+                                    contentDescription = null,
+                                    tint = ElegantTextSecondary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = item.likeCountText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = ElegantTextSecondary,
+                                    maxLines = 1
+                                )
                             }
-                            if (item.likeCountText.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ThumbUp,
-                                        contentDescription = null,
-                                        tint = Color(0xFF4ADE80),
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Text(
-                                        text = item.likeCountText,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = ElegantTextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            if (item.commentCountText.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Comment,
-                                        contentDescription = null,
-                                        tint = ElegantLavender,
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Text(
-                                        text = item.commentCountText,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = ElegantTextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
+                        }
+                        if (item.commentCountText.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Comment,
+                                    contentDescription = null,
+                                    tint = ElegantTextSecondary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = item.commentCountText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = ElegantTextSecondary,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
                 }
+            }
 
+            // Minimal 1-tap Download icon button (YouTube-clean spacing)
+            IconButton(
+                onClick = { onDownload(item) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("feed_download_btn_${item.videoId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = "Download ${item.title}",
+                    tint = ElegantLavender,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            // Classic YouTube 3-dot More menu
+            Box {
                 IconButton(
-                    onClick = { onDownload(item) },
+                    onClick = { menuExpanded = true },
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("feed_download_btn_${item.videoId}")
+                        .testTag("feed_more_btn_${item.videoId}")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(ElegantDeepPlum),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = "Download ${item.title}",
-                            tint = ElegantLavender,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More options",
+                        tint = ElegantTextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = ElegantDarkSurface
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("ডাউনলোড করুন", color = ElegantTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                tint = ElegantLavender
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDownload(item)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("শেয়ার করুন", color = ElegantTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = null,
+                                tint = AccentCyan
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onShare(item)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("লিংক কপি করুন", color = ElegantTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = null,
+                                tint = ElegantTextSecondary
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCopyLink(item)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("ব্রাউজারে খুলুন", color = ElegantTextPrimary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInBrowser,
+                                contentDescription = null,
+                                tint = ElegantTextSecondary
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenInBrowser(item)
+                        }
+                    )
                 }
             }
         }
+
+        // Subtle hairline divider between feed videos for clean airy scrolling
+        HorizontalDivider(
+            color = ElegantDarkBorder.copy(alpha = 0.35f),
+            thickness = 1.dp
+        )
     }
 }
 
 @Composable
 fun FeedLoadingSkeletonCard(modifier: Modifier = Modifier) {
-    val shimmerColor = ElegantDarkBorder.copy(alpha = if (isAppDarkTheme) 0.55f else 0.7f)
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
-        border = BorderStroke(1.dp, ElegantDarkBorder),
-        modifier = modifier.fillMaxWidth()
+    val shimmerColor = ElegantDarkBorder.copy(alpha = if (isAppDarkTheme) 0.45f else 0.65f)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(ElegantDarkBg)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(shimmerColor)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .size(36.dp)
+                    .clip(CircleShape)
                     .background(shimmerColor)
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
+                        .fillMaxWidth(0.92f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
                         .background(shimmerColor)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(13.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(shimmerColor)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(shimmerColor)
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(shimmerColor)
+                )
             }
         }
+        HorizontalDivider(
+            color = ElegantDarkBorder.copy(alpha = 0.3f),
+            thickness = 1.dp
+        )
     }
 }
 
@@ -456,11 +531,13 @@ fun FeedErrorCard(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ElegantDarkSurface,
         border = BorderStroke(1.dp, ElegantDarkBorder),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
     ) {
         Column(
             modifier = Modifier
@@ -483,7 +560,7 @@ fun FeedErrorCard(
             )
             Button(
                 onClick = onRetry,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = AccentCyan,
                     contentColor = ElegantDarkBg
@@ -514,7 +591,7 @@ private val AVATAR_COLORS = listOf(
     Color(0xFF06B6D4)
 )
 
-private fun rememberAvatarColor(name: String): Color {
+private fun getAvatarColor(name: String): Color {
     val idx = abs(name.hashCode()) % AVATAR_COLORS.size
     return AVATAR_COLORS[idx]
 }

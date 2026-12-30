@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -142,7 +145,6 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToQueue: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    onNavigateToBot: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -204,13 +206,15 @@ fun HomeScreen(
             .fillMaxSize()
             .background(ElegantDarkBg)
             .testTag("home_screen"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(top = 10.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Clean Top Omnibox Header (Search / Enter URL + Theme Toggle + Queue Badge)
-        item {
+        item(contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -409,8 +413,10 @@ fun HomeScreen(
         }
 
         if (!isOnline) {
-            item {
-                NetworkOfflineBanner(isOffline = true)
+            item(contentType = "offline_banner") {
+                Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                    NetworkOfflineBanner(isOffline = true)
+                }
             }
         }
 
@@ -429,11 +435,11 @@ fun HomeScreen(
         }
 
         // 2. Colorful Site Shortcuts Row (Screenshot-inspired, opens In-App Browser)
-        item {
+        item(contentType = "shortcuts") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 shortcuts.forEach { shortcut ->
@@ -457,6 +463,7 @@ fun HomeScreen(
                     border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
                         .testTag("clipboard_quick_fill_chip")
                 ) {
                     Column(
@@ -618,7 +625,9 @@ fun HomeScreen(
         // 4. Clean Download Control Card (Format Switcher + Smart Primary Action + Batch & AI)
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
                 elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 2.dp),
@@ -923,7 +932,9 @@ fun HomeScreen(
             is AnalysisUiState.Loading -> {
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
                         border = BorderStroke(1.dp, ElegantDarkBorder)
@@ -962,6 +973,7 @@ fun HomeScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
                             .testTag("analysis_error_card"),
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = ElegantErrorContainer),
@@ -1018,21 +1030,23 @@ fun HomeScreen(
             }
 
             is AnalysisUiState.Success -> {
-                item {
-                    VideoResultCard(
-                        metadata = state.metadata,
-                        initialFilter = selectedFormatMode,
-                        isCleaningTitle = isAiTitleCleaning,
-                        onAiCleanTitle = { rawTitle, onResult ->
-                            viewModel.cleanTitleWithAi(rawTitle, onResult)
-                        },
-                        onAiSummaryClick = { title, author, platform ->
-                            viewModel.summarizeVideoWithAi(title, author, platform)
-                        },
-                        onDownloadOptionClick = { updatedMetadata, option ->
-                            viewModel.startDownload(updatedMetadata, option)
-                        }
-                    )
+                item(contentType = "analysis_result") {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        VideoResultCard(
+                            metadata = state.metadata,
+                            initialFilter = selectedFormatMode,
+                            isCleaningTitle = isAiTitleCleaning,
+                            onAiCleanTitle = { rawTitle, onResult ->
+                                viewModel.cleanTitleWithAi(rawTitle, onResult)
+                            },
+                            onAiSummaryClick = { title, author, platform ->
+                                viewModel.summarizeVideoWithAi(title, author, platform)
+                            },
+                            onDownloadOptionClick = { updatedMetadata, option ->
+                                viewModel.startDownload(updatedMetadata, option)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1045,7 +1059,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
+                        .padding(start = 14.dp, end = 14.dp, top = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1158,6 +1172,7 @@ fun HomeScreen(
                     onRetry = { viewModel.retryDownload(it) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
                         .testTag("home_download_item_${item.id}")
                 )
             }
@@ -1168,7 +1183,7 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1217,12 +1232,15 @@ fun HomeScreen(
 
         when (val fState = feedState) {
             is FeedUiState.Loading -> {
-                items(3) {
+                items(
+                    count = 3,
+                    contentType = { "feed_skeleton" }
+                ) {
                     FeedLoadingSkeletonCard()
                 }
             }
             is FeedUiState.Error -> {
-                item {
+                item(contentType = "feed_error") {
                     FeedErrorCard(
                         message = fState.message,
                         onRetry = { viewModel.refreshHomeFeed() }
@@ -1232,7 +1250,8 @@ fun HomeScreen(
             is FeedUiState.Success -> {
                 items(
                     items = fState.videos,
-                    key = { "feed_${it.videoId}" }
+                    key = { "feed_${it.videoId}" },
+                    contentType = { "feed_video" }
                 ) { video ->
                     FeedVideoCard(
                         item = video,
@@ -1245,7 +1264,26 @@ fun HomeScreen(
                                 titleHint = selected.title,
                                 thumbnailHint = selected.thumbnailUrl
                             )
-                        }
+                        },
+                        onShare = { selected ->
+                            runCatching {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, selected.title)
+                                    putExtra(Intent.EXTRA_TEXT, "${selected.title}\n${selected.watchUrl}")
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "ভিডিও শেয়ার করুন"))
+                            }
+                        },
+                        onCopyLink = { selected ->
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("video_url", selected.watchUrl))
+                            Toast.makeText(context, "লিংক কপি হয়েছে", Toast.LENGTH_SHORT).show()
+                        },
+                        onOpenInBrowser = { selected ->
+                            viewModel.openInAppBrowser(selected.watchUrl)
+                        },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -1257,7 +1295,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(start = 14.dp, end = 14.dp, top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1296,14 +1334,17 @@ fun HomeScreen(
 
             items(
                 items = completedDownloads.take(4),
-                key = { "recent_${it.id}" }
+                key = { "recent_${it.id}" },
+                contentType = { "recent_download" }
             ) { entity ->
-                RecentDownloadCompactCard(
-                    entity = entity,
-                    isDark = isDark,
-                    onPlay = { viewModel.playMediaFile(context, entity) },
-                    onShare = { viewModel.shareMediaFile(context, entity) }
-                )
+                Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                    RecentDownloadCompactCard(
+                        entity = entity,
+                        isDark = isDark,
+                        onPlay = { viewModel.playMediaFile(context, entity) },
+                        onShare = { viewModel.shareMediaFile(context, entity) }
+                    )
+                }
             }
         }
 

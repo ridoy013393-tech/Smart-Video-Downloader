@@ -125,12 +125,6 @@ class MainActivity : ComponentActivity() {
                 if (missing.isNotEmpty()) {
                     permissionsLauncher.launch(missing.toTypedArray())
                 }
-
-                // Safely start Telegram Bot foreground service while app is in the foreground (Android 12-15+ safe)
-                val app = applicationContext as? SmartDownloaderApplication
-                if (app != null && app.userSettings.telegramBotEnabled.value && app.userSettings.telegramRunInBackground.value) {
-                    com.example.service.TelegramBotForegroundService.start(this@MainActivity)
-                }
             }
 
             // Check permissions and clipboard every time app enters ON_RESUME lifecycle
@@ -333,7 +327,7 @@ fun MainAppContent(
             }
         )
     } else {
-        val isSubScreen = currentRoute == Screen.BOT.route || currentRoute == Screen.ABOUT.route
+        val isSubScreen = currentRoute == Screen.ABOUT.route
 
         Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -345,7 +339,6 @@ fun MainAppContent(
                         title = when (currentRoute) {
                             Screen.PLAYER.route -> "My Files"
                             Screen.DOWNLOADER.route -> "Downloads"
-                            Screen.BOT.route -> "Bot Control"
                             Screen.SETTINGS.route -> "Settings"
                             Screen.ABOUT.route -> "About & Developer"
                             else -> "Smart Downloader"
@@ -353,14 +346,11 @@ fun MainAppContent(
                         subtitle = when (currentRoute) {
                             Screen.PLAYER.route -> "Offline Audio & Video Library"
                             Screen.DOWNLOADER.route -> "Queue & Saved Media"
-                            Screen.BOT.route -> "Quick Toggle"
                             else -> null
                         },
                         onBackClick = if (isSubScreen) {
                             { navController.popBackStack() }
                         } else null,
-                        onBotClick = null,
-                        isBotActive = false,
                         onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
                             {
                                 navController.navigate(Screen.SETTINGS.route) {
@@ -536,13 +526,6 @@ fun MainAppContent(
                                     launchSingleTop = true
                                     restoreState = true
                                 }
-                            },
-                            onNavigateToBot = {
-                                navController.navigate(Screen.BOT.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
                             }
                         )
                     }
@@ -574,31 +557,11 @@ fun MainAppContent(
                         )
                     }
 
-                    composable(Screen.BOT.route) {
-                        com.example.ui.screens.TelegramBotScreen(
-                            viewModel = viewModel,
-                            onNavigateBack = {
-                                navController.navigate(Screen.HOME.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        )
-                    }
-
                     composable(Screen.SETTINGS.route) {
                         SettingsScreen(
                             viewModel = viewModel,
                             onNavigateToAbout = {
                                 navController.navigate(Screen.ABOUT.route)
-                            },
-                            onNavigateToBot = {
-                                navController.navigate(Screen.BOT.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
                             }
                         )
                     }
@@ -607,11 +570,6 @@ fun MainAppContent(
                         AboutScreen(
                             onNavigateBack = {
                                 navController.popBackStack()
-                            },
-                            onNavigateToHiddenBot = {
-                                navController.navigate(Screen.BOT.route) {
-                                    launchSingleTop = true
-                                }
                             },
                             viewModel = viewModel
                         )

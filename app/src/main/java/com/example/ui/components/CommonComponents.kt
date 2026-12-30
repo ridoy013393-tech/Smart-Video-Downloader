@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -75,8 +74,6 @@ fun AppHeader(
     title: String = "Smart Downloader",
     subtitle: String? = null,
     onBackClick: (() -> Unit)? = null,
-    onBotClick: (() -> Unit)? = null,
-    isBotActive: Boolean = false,
     onSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -172,50 +169,6 @@ fun AppHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (onBotClick != null) {
-                        Surface(
-                            onClick = onBotClick,
-                            shape = RoundedCornerShape(12.dp),
-                            color = ElegantDarkSurface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBotActive) ElegantSuccess.copy(alpha = 0.45f) else ElegantDarkBorder
-                            ),
-                            modifier = Modifier
-                                .height(38.dp)
-                                .testTag("header_bot_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SmartToy,
-                                    contentDescription = "Telegram Bot",
-                                    tint = if (isBotActive) ElegantSuccess else ElegantLavender,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Bot",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp
-                                    ),
-                                    color = ElegantTextPrimary
-                                )
-                                if (isBotActive) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(ElegantSuccess)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     if (onSettingsClick != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),

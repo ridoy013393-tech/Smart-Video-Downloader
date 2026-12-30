@@ -98,7 +98,6 @@ import com.example.util.FileUtils
 fun SettingsScreen(
     viewModel: MainViewModel,
     onNavigateToAbout: () -> Unit = {},
-    onNavigateToBot: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current

@@ -417,7 +417,7 @@ class UpdateRepository(
             val linkItems = mutableListOf<SocialLinkItem>()
 
             linksJson?.let { lj ->
-                val platforms = listOf("telegram", "youtube", "facebook", "website")
+                val platforms = listOf("youtube", "facebook", "website")
                 for (p in platforms) {
                     val pObj = lj.optJSONObject(p) ?: continue
                     val enabled = pObj.optBoolean("enabled", true)

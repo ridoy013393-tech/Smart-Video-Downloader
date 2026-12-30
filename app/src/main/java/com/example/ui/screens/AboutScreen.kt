@@ -96,7 +96,6 @@ import com.example.util.AppConfig
 @Composable
 fun AboutScreen(
     onNavigateBack: () -> Unit,
-    onNavigateToHiddenBot: () -> Unit = {},
     viewModel: MainViewModel? = null,
     modifier: Modifier = Modifier
 ) {
@@ -111,8 +110,6 @@ fun AboutScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
-    var versionTapCount by remember { mutableIntStateOf(0) }
-    var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
     Column(
         modifier = modifier
@@ -179,19 +176,6 @@ fun AboutScreen(
                     border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.3f)),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            val now = System.currentTimeMillis()
-                            if (now - lastVersionTapMs > 2500L) {
-                                versionTapCount = 1
-                            } else {
-                                versionTapCount += 1
-                            }
-                            lastVersionTapMs = now
-                            if (versionTapCount >= 5) {
-                                versionTapCount = 0
-                                onNavigateToHiddenBot()
-                            }
-                        }
                         .testTag("about_version_badge")
                 ) {
                     Text(
@@ -632,7 +616,6 @@ fun AboutScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             validLinks.forEach { item ->
                                 val icon = when (item.id.lowercase()) {
-                                    "telegram" -> Icons.Filled.Send
                                     "youtube" -> Icons.Filled.Subscriptions
                                     "facebook" -> Icons.Filled.Public
                                     else -> Icons.Filled.OpenInBrowser

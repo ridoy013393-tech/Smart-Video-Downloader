@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,8 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -39,7 +36,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,12 +68,12 @@ import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantLavender
 import kotlin.math.abs
 
-internal val YtStageBg = Color(0xFF07090F)
-internal val YtCardBg = Color(0xFF131722)
-internal val YtElevatedBg = Color(0xFF1B2130)
-internal val YtTextPrimary = Color(0xFFF4F6FA)
-internal val YtTextSecondary = Color(0xFF9EA7BD)
-internal val YtBorder = Color(0xFF262C3F)
+internal val YtStageBg = Color(0xFF0F0F0F)
+internal val YtCardBg = Color(0xFF1A1A1A)
+internal val YtElevatedBg = Color(0xFF272727)
+internal val YtTextPrimary = Color(0xFFF1F1F1)
+internal val YtTextSecondary = Color(0xFFAAAAAA)
+internal val YtBorder = Color(0xFF333333)
 
 @Composable
 internal fun YouTubePlayerDetailsCard(
@@ -99,187 +95,202 @@ internal fun YouTubePlayerDetailsCard(
 ) {
     var expandDescription by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = YtCardBg,
-        border = BorderStroke(1.dp, YtBorder),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Pure flat YouTube watch-page Title + compact metadata line (tap to expand description)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .clickable(enabled = description.isNotBlank()) { expandDescription = !expandDescription }
+                .padding(horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Video title + expand toggle if description exists
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = description.isNotBlank()) { expandDescription = !expandDescription },
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title.ifBlank { "YouTube Video" },
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 22.sp
-                        ),
-                        color = YtTextPrimary,
-                        maxLines = if (expandDescription) 6 else 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (author.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = author,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = AccentCyan,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (description.isNotBlank()) {
-                    Icon(
-                        imageVector = if (expandDescription) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (expandDescription) "Hide description" else "Show description",
-                        tint = YtTextSecondary,
-                        modifier = Modifier
-                            .padding(start = 6.dp, top = 2.dp)
-                            .size(22.dp)
-                    )
-                }
-            }
+            Text(
+                text = title.ifBlank { "YouTube Video" },
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp
+                ),
+                color = YtTextPrimary,
+                maxLines = if (expandDescription) 8 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
 
-            // Stats Row: Views • Likes • Comments • Published
-            val hasAnyStat = viewCountText.isNotBlank() || likeCountText.isNotBlank() ||
-                commentCountText.isNotBlank() || publishedText.isNotBlank()
-            if (hasAnyStat) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            val metaSummary = remember(viewCountText, publishedText, description) {
+                buildList {
                     if (viewCountText.isNotBlank()) {
-                        StatBadgePill(
-                            icon = Icons.Filled.Visibility,
-                            text = viewCountText,
-                            tint = AccentCyan
-                        )
+                        val v = viewCountText.trim()
+                        add(if (v.contains("view", ignoreCase = true)) v else "$v views")
                     }
-                    if (likeCountText.isNotBlank()) {
-                        StatBadgePill(
-                            icon = Icons.Filled.ThumbUp,
-                            text = likeCountText,
-                            tint = Color(0xFF4ADE80)
-                        )
+                    if (publishedText.isNotBlank()) add(publishedText)
+                    if (description.isNotBlank()) {
+                        add(if (expandDescription) "less" else "...more")
                     }
-                    if (commentCountText.isNotBlank()) {
-                        StatBadgePill(
-                            icon = Icons.AutoMirrored.Filled.Comment,
-                            text = commentCountText,
-                            tint = ElegantLavender,
-                            onClick = onOpenComments
-                        )
-                    }
-                    if (publishedText.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = YtElevatedBg,
-                            border = BorderStroke(1.dp, YtBorder)
-                        ) {
-                            Text(
-                                text = publishedText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = YtTextSecondary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                }.joinToString("  •  ")
             }
 
-            // Quick Action Chips in clean YouTube style: Share -> Comments -> Download -> Audio -> Quality -> Browser
+            if (metaSummary.isNotBlank()) {
+                Text(
+                    text = metaSummary,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = YtTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Channel Row (Circular monogram avatar + bold channel name + compact Audio mode pill)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                PlayerActionChip(
-                    icon = Icons.Filled.Share,
-                    label = "Share",
-                    highlighted = false,
-                    highlightColor = AccentCyan,
-                    tag = "yt_player_share_btn",
-                    onClick = onShare
+                CommentAvatar(
+                    name = author.ifBlank { "YouTube" },
+                    avatarUrl = "",
+                    sizeDp = 36
                 )
-                PlayerActionChip(
-                    icon = Icons.AutoMirrored.Filled.Comment,
-                    label = if (commentCountText.isNotBlank()) "Comments ($commentCountText)" else "Comments",
-                    highlighted = false,
-                    highlightColor = ElegantLavender,
-                    tag = "yt_player_comments_btn",
-                    onClick = onOpenComments
-                )
-                PlayerActionChip(
-                    icon = Icons.Filled.Download,
-                    label = "Download",
-                    highlighted = true,
-                    highlightColor = ElegantLavender,
-                    tag = "yt_player_save_chip_btn",
-                    onClick = onDownload
-                )
-                PlayerActionChip(
-                    icon = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
-                    label = if (isAudioOnly) "Video" else "Audio",
-                    highlighted = isAudioOnly,
-                    highlightColor = Color(0xFF22C55E),
-                    tag = "yt_player_audio_mode_btn",
-                    onClick = onToggleAudioMode
-                )
-                PlayerActionChip(
-                    icon = Icons.Filled.HighQuality,
-                    label = qualityLabel,
-                    highlighted = qualityLabel != "Auto",
-                    highlightColor = AccentCyan,
-                    tag = "yt_player_quality_btn",
-                    onClick = onOpenQualityPicker
-                )
-                PlayerActionChip(
-                    icon = Icons.Filled.OpenInBrowser,
-                    label = "Browser",
-                    highlighted = false,
-                    highlightColor = YtTextSecondary,
-                    tag = "yt_player_open_browser_chip",
-                    onClick = onOpenInBrowser
+                Text(
+                    text = author.ifBlank { "YouTube Channel" },
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    ),
+                    color = YtTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Expandable video description
-            AnimatedVisibility(
-                visible = expandDescription && description.isNotBlank(),
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+            Surface(
+                onClick = onToggleAudioMode,
+                shape = CircleShape,
+                color = if (isAudioOnly) Color(0xFF22C55E).copy(alpha = 0.22f) else YtTextPrimary,
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .testTag("yt_player_audio_mode_btn")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = YtStageBg,
-                    border = BorderStroke(1.dp, YtBorder),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Icon(
+                        imageVector = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
+                        contentDescription = if (isAudioOnly) "Switch to video" else "Audio mode",
+                        tint = if (isAudioOnly) Color(0xFF4ADE80) else YtStageBg,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        color = YtTextSecondary,
-                        modifier = Modifier.padding(12.dp)
+                        text = if (isAudioOnly) "Video" else "Audio",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        ),
+                        color = if (isAudioOnly) Color(0xFF4ADE80) else YtStageBg,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
+            }
+        }
+
+        // Sleek YouTube-style rounded horizontal pill action bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (likeCountText.isNotBlank()) {
+                PlayerActionPill(
+                    icon = Icons.Filled.ThumbUp,
+                    label = likeCountText,
+                    containerColor = YtElevatedBg,
+                    contentColor = YtTextPrimary,
+                    tag = "yt_player_like_pill",
+                    onClick = {}
+                )
+            }
+            PlayerActionPill(
+                icon = Icons.Filled.Share,
+                label = "Share",
+                containerColor = YtElevatedBg,
+                contentColor = YtTextPrimary,
+                tag = "yt_player_share_btn",
+                onClick = onShare
+            )
+            PlayerActionPill(
+                icon = Icons.AutoMirrored.Filled.Comment,
+                label = if (commentCountText.isNotBlank()) commentCountText else "Comments",
+                containerColor = YtElevatedBg,
+                contentColor = YtTextPrimary,
+                tag = "yt_player_comments_btn",
+                onClick = onOpenComments
+            )
+            PlayerActionPill(
+                icon = Icons.Filled.Download,
+                label = "Download",
+                containerColor = ElegantLavender.copy(alpha = 0.2f),
+                contentColor = ElegantLavender,
+                tag = "yt_player_save_chip_btn",
+                onClick = onDownload
+            )
+            PlayerActionPill(
+                icon = Icons.Filled.HighQuality,
+                label = qualityLabel,
+                containerColor = if (qualityLabel != "Auto") AccentCyan.copy(alpha = 0.2f) else YtElevatedBg,
+                contentColor = if (qualityLabel != "Auto") AccentCyan else YtTextPrimary,
+                tag = "yt_player_quality_btn",
+                onClick = onOpenQualityPicker
+            )
+            PlayerActionPill(
+                icon = Icons.Filled.OpenInBrowser,
+                label = "Browser",
+                containerColor = YtElevatedBg,
+                contentColor = YtTextPrimary,
+                tag = "yt_player_open_browser_chip",
+                onClick = onOpenInBrowser
+            )
+        }
+
+        // Expandable clean description box
+        AnimatedVisibility(
+            visible = expandDescription && description.isNotBlank(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = YtElevatedBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        lineHeight = 19.sp,
+                        fontSize = 13.sp
+                    ),
+                    color = YtTextPrimary.copy(alpha = 0.88f),
+                    modifier = Modifier.padding(14.dp)
+                )
             }
         }
     }
@@ -293,9 +304,8 @@ internal fun YouTubeCommentsPreviewCard(
 ) {
     Surface(
         onClick = onOpenComments,
-        shape = RoundedCornerShape(18.dp),
-        color = YtCardBg,
-        border = BorderStroke(1.dp, YtBorder),
+        shape = RoundedCornerShape(12.dp),
+        color = YtElevatedBg,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("yt_player_comments_preview")
@@ -303,42 +313,28 @@ internal fun YouTubeCommentsPreviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Comment,
-                        contentDescription = null,
-                        tint = ElegantLavender,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Comments",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = YtTextPrimary
-                    )
-                    if (commentCountText.isNotBlank()) {
-                        Text(
-                            text = commentCountText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = YtTextSecondary
-                        )
-                    }
-                }
                 Text(
-                    text = "সব দেখুন",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = AccentCyan
+                    text = "Comments",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = YtTextPrimary
                 )
+                if (commentCountText.isNotBlank()) {
+                    Text(
+                        text = commentCountText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        color = YtTextSecondary
+                    )
+                }
             }
 
             when (commentsState) {
@@ -349,11 +345,11 @@ internal fun YouTubeCommentsPreviewCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CommentAvatar(name = top.author, avatarUrl = top.authorAvatarUrl, sizeDp = 28)
+                            CommentAvatar(name = top.author, avatarUrl = top.authorAvatarUrl, sizeDp = 24)
                             Text(
                                 text = top.text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = YtTextSecondary,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                color = YtTextPrimary.copy(alpha = 0.9f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -404,23 +400,38 @@ internal fun YouTubeCommentsOverlayPanel(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         color = YtCardBg,
-        border = BorderStroke(1.dp, YtBorder),
         modifier = modifier
             .fillMaxSize()
             .testTag("yt_comments_sheet")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Subtle YouTube bottom-sheet drag handle
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(YtBorder)
+                )
+            }
+
             // Sheet Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (commentCountText.isNotBlank()) "Comments ($commentCountText)" else "Comments",
+                    text = if (commentCountText.isNotBlank()) "Comments  $commentCountText" else "Comments",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = YtTextPrimary,
                     modifier = Modifier.weight(1f)
@@ -438,7 +449,7 @@ internal fun YouTubeCommentsOverlayPanel(
                     )
                 }
             }
-            HorizontalDivider(color = YtBorder)
+            HorizontalDivider(color = YtBorder.copy(alpha = 0.7f))
 
             when (commentsState) {
                 is CommentsUiState.Loading, CommentsUiState.Idle -> {
@@ -493,13 +504,11 @@ internal fun YouTubeCommentsOverlayPanel(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize()
-                        ) {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(commentsState.comments, key = { it.id }) { comment ->
                                 CommentItemRow(comment = comment)
                                 HorizontalDivider(
-                                    color = YtBorder.copy(alpha = 0.5f),
+                                    color = YtBorder.copy(alpha = 0.4f),
                                     modifier = Modifier.padding(start = 60.dp)
                                 )
                             }
@@ -529,7 +538,7 @@ private fun CommentItemRow(comment: VideoComment) {
                 Text(
                     text = comment.author,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = YtTextPrimary,
+                    color = YtTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -545,8 +554,8 @@ private fun CommentItemRow(comment: VideoComment) {
             }
             Text(
                 text = comment.text,
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp, fontSize = 13.sp),
-                color = YtTextPrimary.copy(alpha = 0.92f)
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp, fontSize = 13.5.sp),
+                color = YtTextPrimary
             )
             if (comment.likeCountText.isNotBlank()) {
                 Row(
@@ -604,75 +613,40 @@ private fun CommentAvatar(name: String, avatarUrl: String, sizeDp: Int) {
 }
 
 @Composable
-private fun StatBadgePill(
-    icon: ImageVector,
-    text: String,
-    tint: Color,
-    onClick: (() -> Unit)? = null
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = YtTextPrimary,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerActionChip(
+private fun PlayerActionPill(
     icon: ImageVector,
     label: String,
-    highlighted: Boolean,
-    highlightColor: Color,
+    containerColor: Color,
+    contentColor: Color,
     tag: String,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = if (highlighted) highlightColor.copy(alpha = 0.22f) else YtElevatedBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (highlighted) highlightColor.copy(alpha = 0.7f) else YtBorder
-        ),
+        shape = CircleShape,
+        color = containerColor,
         modifier = Modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = 38.dp)
             .testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (highlighted) highlightColor else YtTextPrimary,
-                modifier = Modifier.size(17.dp)
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (highlighted) highlightColor else YtTextPrimary,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp
+                ),
+                color = contentColor,
                 maxLines = 1,
                 softWrap = false
             )

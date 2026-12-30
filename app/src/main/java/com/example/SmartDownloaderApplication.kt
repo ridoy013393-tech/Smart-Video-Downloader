@@ -29,9 +29,6 @@ class SmartDownloaderApplication : Application(), ImageLoaderFactory {
     val downloadRepository: DownloadManagerRepository by lazy {
         DownloadManagerRepository(this, database.downloadDao(), userSettings)
     }
-    val telegramBotManager: com.example.telegram.TelegramBotManager by lazy {
-        com.example.telegram.TelegramBotManager(this, userSettings, downloadRepository)
-    }
     val workDownloadManager: com.example.work.DownloadManager by lazy {
         com.example.work.DownloadManager(this, database.downloadDao())
     }

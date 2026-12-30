@@ -6,13 +6,11 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class Screen(
@@ -38,12 +36,6 @@ enum class Screen(
         title = "Downloader",
         selectedIcon = Icons.Filled.Download,
         unselectedIcon = Icons.Outlined.Download
-    ),
-    BOT(
-        route = "telegram_bot",
-        title = "Bot",
-        selectedIcon = Icons.Filled.SmartToy,
-        unselectedIcon = Icons.Outlined.SmartToy
     ),
     SETTINGS(
         route = "settings",

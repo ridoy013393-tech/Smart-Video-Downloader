@@ -102,38 +102,6 @@ class UserSettings(context: Context) {
     private val _defaultSleepTimerMinutes = MutableStateFlow(prefs.getInt(KEY_DEFAULT_SLEEP_TIMER, 0))
     val defaultSleepTimerMinutes: StateFlow<Int> = _defaultSleepTimerMinutes.asStateFlow()
 
-    // Telegram Bot Integration Preferences
-    private val _telegramBotToken = MutableStateFlow(
-        prefs.getString(KEY_TELEGRAM_BOT_TOKEN, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_TELEGRAM_BOT_TOKEN
-    )
-    val telegramBotToken: StateFlow<String> = _telegramBotToken.asStateFlow()
-
-    private val _telegramChatId = MutableStateFlow(
-        prefs.getString(KEY_TELEGRAM_CHAT_ID, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_TELEGRAM_CHAT_ID
-    )
-    val telegramChatId: StateFlow<String> = _telegramChatId.asStateFlow()
-
-    private val _telegramBotEnabled = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_BOT_ENABLED, true))
-    val telegramBotEnabled: StateFlow<Boolean> = _telegramBotEnabled.asStateFlow()
-
-    private val _telegramSendVideoBack = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_SEND_VIDEO_BACK, true))
-    val telegramSendVideoBack: StateFlow<Boolean> = _telegramSendVideoBack.asStateFlow()
-
-    private val _telegramRunInBackground = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_RUN_BACKGROUND, true))
-    val telegramRunInBackground: StateFlow<Boolean> = _telegramRunInBackground.asStateFlow()
-
-    private val _telegramAutoDownload = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_AUTO_DOWNLOAD, false))
-    val telegramAutoDownload: StateFlow<Boolean> = _telegramAutoDownload.asStateFlow()
-
-    private val _telegramDefaultQuality = MutableStateFlow(prefs.getString(KEY_TELEGRAM_DEFAULT_QUALITY, "Best Available (HD)") ?: "Best Available (HD)")
-    val telegramDefaultQuality: StateFlow<String> = _telegramDefaultQuality.asStateFlow()
-
-    private val _telegramAudioOnlyMode = MutableStateFlow(prefs.getBoolean(KEY_TELEGRAM_AUDIO_ONLY_MODE, false))
-    val telegramAudioOnlyMode: StateFlow<Boolean> = _telegramAudioOnlyMode.asStateFlow()
-
-    private val _showTelegramInNav = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TELEGRAM_IN_NAV, false))
-    val showTelegramInNav: StateFlow<Boolean> = _showTelegramInNav.asStateFlow()
-
     private fun loadTheme(): AppTheme {
         val name = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name) ?: AppTheme.SYSTEM.name
         return try {
@@ -293,68 +261,6 @@ class UserSettings(context: Context) {
         _defaultSleepTimerMinutes.value = mins
     }
 
-    fun setTelegramBotToken(token: String) {
-        prefs.edit().putString(KEY_TELEGRAM_BOT_TOKEN, token).apply()
-        _telegramBotToken.value = token
-    }
-
-    fun setTelegramChatId(chatId: String) {
-        prefs.edit().putString(KEY_TELEGRAM_CHAT_ID, chatId).apply()
-        _telegramChatId.value = chatId
-    }
-
-    fun setTelegramBotEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TELEGRAM_BOT_ENABLED, enabled).apply()
-        _telegramBotEnabled.value = enabled
-    }
-
-    fun setTelegramSendVideoBack(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TELEGRAM_SEND_VIDEO_BACK, enabled).apply()
-        _telegramSendVideoBack.value = enabled
-    }
-
-    fun setTelegramRunInBackground(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TELEGRAM_RUN_BACKGROUND, enabled).apply()
-        _telegramRunInBackground.value = enabled
-    }
-
-    fun setTelegramAutoDownload(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TELEGRAM_AUTO_DOWNLOAD, enabled).apply()
-        _telegramAutoDownload.value = enabled
-    }
-
-    fun setTelegramDefaultQuality(quality: String) {
-        prefs.edit().putString(KEY_TELEGRAM_DEFAULT_QUALITY, quality).apply()
-        _telegramDefaultQuality.value = quality
-    }
-
-    fun setTelegramAudioOnlyMode(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_TELEGRAM_AUDIO_ONLY_MODE, enabled).apply()
-        _telegramAudioOnlyMode.value = enabled
-    }
-
-    fun resetTelegramToDefaults() {
-        setTelegramBotToken(DEFAULT_TELEGRAM_BOT_TOKEN)
-        setTelegramChatId(DEFAULT_TELEGRAM_CHAT_ID)
-        setTelegramBotEnabled(true)
-        setTelegramSendVideoBack(true)
-        setTelegramRunInBackground(true)
-        setTelegramAutoDownload(false)
-        setTelegramDefaultQuality("Best Available (HD)")
-        setTelegramAudioOnlyMode(false)
-    }
-
-    fun setShowTelegramInNav(show: Boolean) {
-        prefs.edit().putBoolean(KEY_SHOW_TELEGRAM_IN_NAV, show).apply()
-        _showTelegramInNav.value = show
-    }
-
-    fun getTelegramLastUpdateOffset(): Long = prefs.getLong(KEY_TELEGRAM_LAST_OFFSET, 0L)
-
-    fun setTelegramLastUpdateOffset(offset: Long) {
-        prefs.edit().putLong(KEY_TELEGRAM_LAST_OFFSET, offset).apply()
-    }
-
     fun saveVideoPlaybackPosition(key: String, positionMs: Long) {
         if (key.isNotBlank()) {
             prefs.edit().putLong("vid_pos_${key.hashCode()}", positionMs).apply()
@@ -398,18 +304,5 @@ class UserSettings(context: Context) {
         private const val KEY_REPEAT_MODE_PREF = "repeat_mode_pref"
         private const val KEY_SHUFFLE_MODE_PREF = "shuffle_mode_pref"
         private const val KEY_DEFAULT_SLEEP_TIMER = "default_sleep_timer_minutes"
-
-        const val DEFAULT_TELEGRAM_BOT_TOKEN = "8708449899:AAHw8uLbf6f6iDMQBHKAy8gL50p59KWgCws"
-        const val DEFAULT_TELEGRAM_CHAT_ID = "6027251089"
-        private const val KEY_TELEGRAM_BOT_TOKEN = "telegram_bot_token"
-        private const val KEY_TELEGRAM_CHAT_ID = "telegram_chat_id"
-        private const val KEY_TELEGRAM_BOT_ENABLED = "telegram_bot_enabled"
-        private const val KEY_TELEGRAM_SEND_VIDEO_BACK = "telegram_send_video_back"
-        private const val KEY_TELEGRAM_RUN_BACKGROUND = "telegram_run_background"
-        private const val KEY_TELEGRAM_AUTO_DOWNLOAD = "telegram_auto_download"
-        private const val KEY_TELEGRAM_DEFAULT_QUALITY = "telegram_default_quality"
-        private const val KEY_TELEGRAM_AUDIO_ONLY_MODE = "telegram_audio_only_mode"
-        private const val KEY_SHOW_TELEGRAM_IN_NAV = "show_telegram_in_nav"
-        private const val KEY_TELEGRAM_LAST_OFFSET = "telegram_last_update_offset"
     }
 }
