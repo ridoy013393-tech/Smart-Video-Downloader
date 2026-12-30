@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.SocialLinkItem
@@ -557,6 +559,7 @@ class UpdateRepository(
             val request = Request.Builder()
                 .url(downloadUrl)
                 .header("User-Agent", "SmartVideoDownloader-Updater/1.0")
+                .header("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -639,6 +642,24 @@ class UpdateRepository(
                 return false
             }
 
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                Toast.makeText(
+                    context,
+                    "আপডেট ইনস্টল করতে 'Allow from this source' চালু করুন",
+                    Toast.LENGTH_LONG
+                ).show()
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(settingsIntent)
+                return false
+            }
+
             val uri: Uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -655,6 +676,11 @@ class UpdateRepository(
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch installer for APK", e)
+            Toast.makeText(
+                context,
+                "ইনস্টলার খোলা যায়নি। ব্রাউজার থেকে ডাউনলোড করে ইনস্টল করুন।",
+                Toast.LENGTH_LONG
+            ).show()
             false
         }
     }

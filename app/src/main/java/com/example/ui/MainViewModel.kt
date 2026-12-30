@@ -1487,6 +1487,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startUpdateDownload() {
+        if (_updateDownloadState.value is UpdateDownloadState.Downloading) return
         val updateInfo = _availableUpdateInfo.value ?: return
         if (updateInfo.apkDownloadUrl.isBlank()) return
 

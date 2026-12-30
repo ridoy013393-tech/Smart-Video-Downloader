@@ -87,8 +87,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.5.0")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "15")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.6.0")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "16")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -115,10 +115,12 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Redesigned clean, ad-free Home screen with top rounded search/URL bar, colorful site shortcuts (YouTube, Facebook, TikTok, Instagram, Sites), and compact recent downloads
-            - Full live Light Mode, Dark Mode, and System Default theme support — switch instantly from Settings or the quick Sun/Moon toggle on Home
-            - Sleek floating rounded pill bottom navigation bar with active download badge
-            - All download engine features and strict single-playing-video browser detection preserved
+            - Fixed 1-second video auto-pause bug inside the in-app YouTube Clean Player (removed conflicting AudioFocus loop)
+            - Fixed in-app APK updater (added REQUEST_INSTALL_PACKAGES permission, Android 8+ install permission prompt, and duplicate download guard)
+            - Added clean YouTube-style action bar (Share, Comments, Download, Audio, Quality) and minimal resolution-only Download bottom sheet
+            - Added real views, likes, comment counts, expandable description, and real Comments panel
+            - Added Audio Mode with screen-off background playback and media notification controls
+            - Fixed fullscreen landscape overlay hiding bottom navigation bar and system bars
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

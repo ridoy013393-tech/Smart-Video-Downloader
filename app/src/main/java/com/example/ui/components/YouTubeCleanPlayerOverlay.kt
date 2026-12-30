@@ -6,9 +6,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -204,9 +201,6 @@ fun YouTubeCleanPlayerOverlay(
     val activity = remember(context) { context.findActivity() }
     val originalOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
     val videoId = remember(videoUrl) { SmartInputRouter.extractYouTubeVideoId(videoUrl) }
@@ -404,53 +398,8 @@ fun YouTubeCleanPlayerOverlay(
         }
     }
 
-    // Manage AudioFocus cleanly so calls pause playback gracefully
-    DisposableEffect(isPlaying, isAudioOnly) {
-        val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-            if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                execJs("if (window.__ytPause) window.__ytPause();")
-            }
-        }
-        var focusRequest: AudioFocusRequest? = null
-        if (isPlaying && audioManager != null) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(if (isAudioOnly) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE)
-                                .build()
-                        )
-                        .setOnAudioFocusChangeListener(focusListener)
-                        .build()
-                    focusRequest = req
-                    audioManager.requestAudioFocus(req)
-                } else {
-                    @Suppress("DEPRECATION")
-                    audioManager.requestAudioFocus(
-                        focusListener,
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN
-                    )
-                }
-            } catch (_: Exception) {
-            }
-        }
-        onDispose {
-            if (audioManager != null) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        audioManager.abandonAudioFocus(focusListener)
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
+    // Note: Chromium WebView manages Android AudioFocus natively for YouTube playback.
+    // Requesting a separate AudioFocus from Compose fights WebView and triggers a 1-second auto-pause loop.
 
     // Keep screen on ONLY in video mode (allow screen to lock cleanly in Audio Mode!)
     DisposableEffect(isPlaying, isAudioOnly) {
@@ -1657,6 +1606,7 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
             var player = null;
             var pollTimer = null;
             var preferredQuality = 'auto';
+            var qualityApplied = false;
 
             function safeTitle() {
               try {
@@ -1679,7 +1629,7 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
             }
 
             function applyPreferredQuality() {
-              if (!player || !preferredQuality || preferredQuality === 'auto') return;
+              if (!player || !preferredQuality || preferredQuality === 'auto' || qualityApplied) return;
               try {
                 if (player.setPlaybackQualityRange) {
                   player.setPlaybackQualityRange(preferredQuality, preferredQuality);
@@ -1687,6 +1637,7 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
                 if (player.setPlaybackQuality) {
                   player.setPlaybackQuality(preferredQuality);
                 }
+                qualityApplied = true;
               } catch (e) {}
             }
 
@@ -1812,6 +1763,7 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
 
             window.__ytSetQuality = function(q) {
               preferredQuality = q || 'auto';
+              qualityApplied = false;
               if (!player) return;
               try {
                 if (preferredQuality === 'auto') {
