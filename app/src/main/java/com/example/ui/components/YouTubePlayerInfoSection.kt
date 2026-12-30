@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
@@ -40,8 +42,10 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -103,8 +107,14 @@ internal fun YouTubePlayerDetailsCard(
     isMuted: Boolean,
     playbackRate: Float,
     qualityLabel: String,
+    isFavorite: Boolean = false,
+    autoPlayNext: Boolean = true,
+    sleepTimerLabel: String? = null,
     onTogglePlayPause: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleFavorite: () -> Unit = {},
+    onToggleAutoPlayNext: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
     onChangePlaybackRate: (Float) -> Unit,
     onToggleAudioMode: () -> Unit,
     onOpenQualityPicker: () -> Unit,
@@ -253,15 +263,29 @@ internal fun YouTubePlayerDetailsCard(
                 }
             }
 
-            // Right: Sleek minimalist white icon controls (Audio, Share, Quality, More)
+            // Right: Sleek minimalist white icon controls (Favorite, Audio, Share, More)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("yt_player_favorite_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove from favorites" else "Save to favorites",
+                        tint = if (isFavorite) Color(0xFFFF4D6D) else YtTextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                IconButton(
                     onClick = onToggleAudioMode,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("yt_player_audio_mode_btn")
                 ) {
                     Icon(
@@ -275,7 +299,7 @@ internal fun YouTubePlayerDetailsCard(
                 IconButton(
                     onClick = onShare,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("yt_player_share_btn")
                 ) {
                     Icon(
@@ -286,20 +310,6 @@ internal fun YouTubePlayerDetailsCard(
                     )
                 }
 
-                IconButton(
-                    onClick = onOpenQualityPicker,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("yt_player_quality_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.HighQuality,
-                        contentDescription = "Video quality: $qualityLabel",
-                        tint = if (qualityLabel != "Auto") AccentCyan else YtTextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
                 Box {
                     IconButton(
                         onClick = {
@@ -307,7 +317,7 @@ internal fun YouTubePlayerDetailsCard(
                             moreMenuExpanded = true
                         },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .testTag("yt_player_more_btn")
                     ) {
                         Icon(
@@ -399,6 +409,44 @@ internal fun YouTubePlayerDetailsCard(
                             onClick = {
                                 moreMenuExpanded = false
                                 onOpenQualityPicker()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (sleepTimerLabel != null) "স্লিপ টাইমার ($sleepTimerLabel)" else "স্লিপ টাইমার",
+                                    color = if (sleepTimerLabel != null) Color(0xFF4ADE80) else YtTextPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Timer,
+                                    contentDescription = null,
+                                    tint = if (sleepTimerLabel != null) Color(0xFF4ADE80) else YtTextPrimary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSleepTimer()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (autoPlayNext) "অটো-প্লে পরের ভিডিও: চালু" else "অটো-প্লে পরের ভিডিও: বন্ধ",
+                                    color = if (autoPlayNext) AccentCyan else YtTextPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.SkipNext,
+                                    contentDescription = null,
+                                    tint = if (autoPlayNext) AccentCyan else YtTextSecondary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onToggleAutoPlayNext()
                             }
                         )
                         DropdownMenuItem(

@@ -3,9 +3,12 @@ package com.example.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.AppTheme
+import com.example.data.remote.FeedVideoItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 class UserSettings(context: Context) {
 
@@ -101,6 +104,21 @@ class UserSettings(context: Context) {
 
     private val _defaultSleepTimerMinutes = MutableStateFlow(prefs.getInt(KEY_DEFAULT_SLEEP_TIMER, 0))
     val defaultSleepTimerMinutes: StateFlow<Int> = _defaultSleepTimerMinutes.asStateFlow()
+
+    private val _autoPlayNext = MutableStateFlow(prefs.getBoolean(KEY_AUTO_PLAY_NEXT, true))
+    val autoPlayNext: StateFlow<Boolean> = _autoPlayNext.asStateFlow()
+
+    private val _wifiStreamQuality = MutableStateFlow(prefs.getString(KEY_WIFI_STREAM_QUALITY, "auto") ?: "auto")
+    val wifiStreamQuality: StateFlow<String> = _wifiStreamQuality.asStateFlow()
+
+    private val _mobileStreamQuality = MutableStateFlow(prefs.getString(KEY_MOBILE_STREAM_QUALITY, "medium") ?: "medium")
+    val mobileStreamQuality: StateFlow<String> = _mobileStreamQuality.asStateFlow()
+
+    private val _watchHistory = MutableStateFlow(loadFeedItemList(KEY_WATCH_HISTORY))
+    val watchHistory: StateFlow<List<FeedVideoItem>> = _watchHistory.asStateFlow()
+
+    private val _favoriteVideos = MutableStateFlow(loadFeedItemList(KEY_FAVORITE_VIDEOS))
+    val favoriteVideos: StateFlow<List<FeedVideoItem>> = _favoriteVideos.asStateFlow()
 
     private fun loadTheme(): AppTheme {
         val name = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name) ?: AppTheme.SYSTEM.name
@@ -261,6 +279,134 @@ class UserSettings(context: Context) {
         _defaultSleepTimerMinutes.value = mins
     }
 
+    fun setAutoPlayNext(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PLAY_NEXT, enabled).apply()
+        _autoPlayNext.value = enabled
+    }
+
+    fun setWifiStreamQuality(qualityCode: String) {
+        val clean = qualityCode.trim().ifBlank { "auto" }
+        prefs.edit().putString(KEY_WIFI_STREAM_QUALITY, clean).apply()
+        _wifiStreamQuality.value = clean
+    }
+
+    fun setMobileStreamQuality(qualityCode: String) {
+        val clean = qualityCode.trim().ifBlank { "medium" }
+        prefs.edit().putString(KEY_MOBILE_STREAM_QUALITY, clean).apply()
+        _mobileStreamQuality.value = clean
+    }
+
+    fun recordWatchHistory(item: FeedVideoItem) {
+        if (item.videoId.isBlank()) return
+        val existing = _watchHistory.value
+        val existingSame = existing.firstOrNull { it.videoId == item.videoId }
+        val merged = if (existingSame != null) {
+            item.copy(
+                title = item.title.ifBlank { existingSame.title },
+                author = item.author.ifBlank { existingSame.author },
+                durationText = item.durationText.ifBlank { existingSame.durationText },
+                viewCountText = item.viewCountText.ifBlank { existingSame.viewCountText },
+                publishedText = item.publishedText.ifBlank { existingSame.publishedText },
+                thumbnailUrl = item.thumbnailUrl.ifBlank { existingSame.thumbnailUrl },
+                likeCountText = item.likeCountText.ifBlank { existingSame.likeCountText },
+                commentCountText = item.commentCountText.ifBlank { existingSame.commentCountText },
+                description = item.description.ifBlank { existingSame.description }
+            )
+        } else {
+            item
+        }
+        val updated = (listOf(merged) + existing.filterNot { it.videoId == item.videoId })
+            .take(MAX_WATCH_HISTORY)
+        _watchHistory.value = updated
+        saveFeedItemList(KEY_WATCH_HISTORY, updated)
+    }
+
+    fun removeWatchHistoryItem(videoId: String) {
+        val updated = _watchHistory.value.filterNot { it.videoId == videoId }
+        _watchHistory.value = updated
+        saveFeedItemList(KEY_WATCH_HISTORY, updated)
+    }
+
+    fun clearWatchHistory() {
+        _watchHistory.value = emptyList()
+        prefs.edit().remove(KEY_WATCH_HISTORY).apply()
+    }
+
+    fun toggleFavoriteVideo(item: FeedVideoItem): Boolean {
+        if (item.videoId.isBlank()) return false
+        val current = _favoriteVideos.value
+        val exists = current.any { it.videoId == item.videoId }
+        val updated = if (exists) {
+            current.filterNot { it.videoId == item.videoId }
+        } else {
+            listOf(item) + current
+        }
+        _favoriteVideos.value = updated
+        saveFeedItemList(KEY_FAVORITE_VIDEOS, updated)
+        return !exists
+    }
+
+    fun removeFavoriteVideo(videoId: String) {
+        val updated = _favoriteVideos.value.filterNot { it.videoId == videoId }
+        _favoriteVideos.value = updated
+        saveFeedItemList(KEY_FAVORITE_VIDEOS, updated)
+    }
+
+    private fun saveFeedItemList(key: String, items: List<FeedVideoItem>) {
+        try {
+            val arr = JSONArray()
+            items.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("videoId", item.videoId)
+                        put("title", item.title)
+                        put("author", item.author)
+                        put("durationText", item.durationText)
+                        put("viewCountText", item.viewCountText)
+                        put("publishedText", item.publishedText)
+                        put("thumbnailUrl", item.thumbnailUrl)
+                        put("likeCountText", item.likeCountText)
+                        put("commentCountText", item.commentCountText)
+                        put("description", item.description)
+                    }
+                )
+            }
+            prefs.edit().putString(key, arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadFeedItemList(key: String): List<FeedVideoItem> {
+        val raw = prefs.getString(key, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val videoId = obj.optString("videoId").trim()
+                    if (videoId.isBlank()) continue
+                    add(
+                        FeedVideoItem(
+                            videoId = videoId,
+                            title = obj.optString("title"),
+                            author = obj.optString("author"),
+                            durationText = obj.optString("durationText"),
+                            viewCountText = obj.optString("viewCountText"),
+                            publishedText = obj.optString("publishedText"),
+                            thumbnailUrl = obj.optString("thumbnailUrl"),
+                            likeCountText = obj.optString("likeCountText"),
+                            commentCountText = obj.optString("commentCountText"),
+                            description = obj.optString("description")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun saveVideoPlaybackPosition(key: String, positionMs: Long) {
         if (key.isNotBlank()) {
             prefs.edit().putLong("vid_pos_${key.hashCode()}", positionMs).apply()
@@ -304,5 +450,11 @@ class UserSettings(context: Context) {
         private const val KEY_REPEAT_MODE_PREF = "repeat_mode_pref"
         private const val KEY_SHUFFLE_MODE_PREF = "shuffle_mode_pref"
         private const val KEY_DEFAULT_SLEEP_TIMER = "default_sleep_timer_minutes"
+        private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_enabled"
+        private const val KEY_WIFI_STREAM_QUALITY = "wifi_stream_quality"
+        private const val KEY_MOBILE_STREAM_QUALITY = "mobile_stream_quality"
+        private const val KEY_WATCH_HISTORY = "watch_history_json"
+        private const val KEY_FAVORITE_VIDEOS = "favorite_videos_json"
+        private const val MAX_WATCH_HISTORY = 50
     }
 }

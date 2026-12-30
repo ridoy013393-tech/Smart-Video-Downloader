@@ -63,15 +63,88 @@ sealed interface CommentsUiState {
     data class Error(val message: String) : CommentsUiState
 }
 
-enum class FeedCategory(val label: String, val query: String) {
-    TRENDING("All", "trending viral video bangla hindi 2026"),
-    BANGLA("Bangla", "bangla natok music viral video"),
-    MUSIC("Music", "new official music video 2026"),
-    SHORT_CLIPS("Shorts", "youtube shorts viral status video"),
-    ISLAMIC("Islamic", "bangla islamic waz gojol"),
-    TECH("Tech", "tech review android tips bangla"),
-    GAMING("Gaming", "gaming highlights free fire pubg"),
-    SPORTS("Sports", "cricket football highlights latest")
+enum class FeedCategory(val label: String, val query: String, val queryVariants: List<String>) {
+    TRENDING(
+        "All",
+        "trending viral video bangla hindi 2026",
+        listOf(
+            "trending viral video bangla 2026",
+            "new bangla song natok viral",
+            "popular youtube videos bangladesh today",
+            "latest hindi bangla hit video 2026"
+        )
+    ),
+    BANGLA(
+        "Bangla",
+        "bangla natok music viral video",
+        listOf(
+            "new bangla natok full 2026",
+            "bangla viral video comedy",
+            "bangla new song official video",
+            "bangladeshi popular vlog today"
+        )
+    ),
+    MUSIC(
+        "Music",
+        "new official music video 2026",
+        listOf(
+            "new bangla song official 2026",
+            "hindi romantic hit songs latest",
+            "trending music video bangla hindi",
+            "acoustic cover bangla songs"
+        )
+    ),
+    SHORT_CLIPS(
+        "Shorts",
+        "youtube shorts viral status video",
+        listOf(
+            "bangla viral shorts funny",
+            "status video bangla shorts",
+            "trending shorts clips 2026"
+        )
+    ),
+    ISLAMIC(
+        "Islamic",
+        "bangla islamic waz gojol",
+        listOf(
+            "bangla new waz 2026",
+            "heart touching islamic gojol bangla",
+            "quran tilawat beautiful voice",
+            "mizanur rahman azhari new waz"
+        )
+    ),
+    TECH(
+        "Tech",
+        "tech review android tips bangla",
+        listOf(
+            "smartphone review bangla 2026",
+            "android tips tricks bangla",
+            "best budget phone bangladesh"
+        )
+    ),
+    GAMING(
+        "Gaming",
+        "gaming highlights free fire pubg",
+        listOf(
+            "free fire bangla gameplay highlights",
+            "pubg mobile intense clutch",
+            "gta 5 funny moments gameplay"
+        )
+    ),
+    SPORTS(
+        "Sports",
+        "cricket football highlights latest",
+        listOf(
+            "bangladesh cricket highlights latest",
+            "football goals highlights today",
+            "ipl bpl cricket match highlights"
+        )
+    );
+
+    fun queryForSeed(seed: Int): String {
+        if (queryVariants.isEmpty()) return query
+        return queryVariants[kotlin.math.abs(seed) % queryVariants.size]
+    }
 }
 
 sealed interface FeedUiState {
@@ -117,15 +190,20 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
         query: String,
         category: FeedCategory = FeedCategory.TRENDING,
         isCustomSearch: Boolean = false,
-        limit: Int = 24
+        limit: Int = 24,
+        refreshSeed: Int = 0
     ): Result<List<FeedVideoItem>> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim().ifBlank { category.query }
+        val cleanQuery = if (isCustomSearch) {
+            query.trim().ifBlank { category.queryForSeed(refreshSeed) }
+        } else {
+            category.queryForSeed(refreshSeed)
+        }
 
         // 1. Primary: Official YouTube Data API v3 (uses BuildConfig.YOUTUBE_API_KEY when provided)
         val apiKey = resolveApiKey()
         if (!apiKey.isNullOrBlank()) {
             val apiResult = runCatching {
-                if (!isCustomSearch && category == FeedCategory.TRENDING) {
+                if (!isCustomSearch && category == FeedCategory.TRENDING && refreshSeed % 2 == 0) {
                     fetchTrendingFromDataApi(apiKey, limit)
                         .ifEmpty { fetchSearchFromDataApi(apiKey, cleanQuery, limit) }
                 } else {
@@ -136,7 +214,8 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
             }.getOrNull()
 
             if (!apiResult.isNullOrEmpty()) {
-                return@withContext Result.success(apiResult)
+                val ordered = if (refreshSeed > 0 && !isCustomSearch) apiResult.shuffled() else apiResult
+                return@withContext Result.success(ordered)
             }
         }
 
@@ -146,7 +225,8 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
             .getOrNull()
 
         if (!primary.isNullOrEmpty()) {
-            return@withContext Result.success(primary)
+            val ordered = if (refreshSeed > 0 && !isCustomSearch) primary.shuffled() else primary
+            return@withContext Result.success(ordered)
         }
 
         // 3. Fallback: Public Invidious instances
@@ -155,7 +235,8 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
                 .onFailure { Log.w(TAG, "Fallback $host failed: ${it.message}") }
                 .getOrNull()
             if (!fallback.isNullOrEmpty()) {
-                return@withContext Result.success(fallback)
+                val ordered = if (refreshSeed > 0 && !isCustomSearch) fallback.shuffled() else fallback
+                return@withContext Result.success(ordered)
             }
         }
 

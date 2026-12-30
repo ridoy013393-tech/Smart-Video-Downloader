@@ -568,6 +568,12 @@ class UpdateRepository(
                     return@flow
                 }
 
+                val contentType = response.header("Content-Type").orEmpty()
+                if (contentType.contains("text/html", ignoreCase = true)) {
+                    emit(UpdateDownloadState.Failed("ডাউনলোড লিংকটি সরাসরি APK ফাইল দেয়নি। নিচে 'GitHub Release' বাটনে ট্যাপ করে ডাউনলোড করুন।"))
+                    return@flow
+                }
+
                 val body = response.body ?: run {
                     emit(UpdateDownloadState.Failed("Empty response from server"))
                     return@flow

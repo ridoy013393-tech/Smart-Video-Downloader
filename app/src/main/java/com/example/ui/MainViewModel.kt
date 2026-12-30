@@ -129,6 +129,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _feedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
     val feedState: StateFlow<FeedUiState> = _feedState.asStateFlow()
 
+    private val _isFeedRefreshing = MutableStateFlow(false)
+    val isFeedRefreshing: StateFlow<Boolean> = _isFeedRefreshing.asStateFlow()
+
+    private var feedRefreshSeed: Int = kotlin.random.Random.nextInt(0, 100)
+    private var lastFeedLoadedAtMs: Long = 0L
+    private val seenFeedVideoIds = mutableSetOf<String>()
+
     private val _feedCustomQuery = MutableStateFlow<String?>(null)
     val feedCustomQuery: StateFlow<String?> = _feedCustomQuery.asStateFlow()
 
@@ -174,6 +181,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repeatModePref: StateFlow<String> = app.userSettings.repeatModePref
     val shuffleModePref: StateFlow<Boolean> = app.userSettings.shuffleModePref
     val defaultSleepTimerMinutes: StateFlow<Int> = app.userSettings.defaultSleepTimerMinutes
+    val autoPlayNext: StateFlow<Boolean> = app.userSettings.autoPlayNext
+    val wifiStreamQuality: StateFlow<String> = app.userSettings.wifiStreamQuality
+    val mobileStreamQuality: StateFlow<String> = app.userSettings.mobileStreamQuality
+    val watchHistory: StateFlow<List<FeedVideoItem>> = app.userSettings.watchHistory
+    val favoriteVideos: StateFlow<List<FeedVideoItem>> = app.userSettings.favoriteVideos
 
     // Room Database Flows
     val queueDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getQueueDownloads()
@@ -447,7 +459,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openYouTubeCleanPlayer(url: String, initialItem: FeedVideoItem? = null) {
         val normalized = SmartInputRouter.ensureHttpScheme(url)
-        if (SmartInputRouter.extractYouTubeVideoId(normalized) != null) {
+        val vid = SmartInputRouter.extractYouTubeVideoId(normalized)
+        if (vid != null) {
+            val itemToRecord = initialItem?.takeIf { it.videoId == vid }
+            if (itemToRecord != null) {
+                app.userSettings.recordWatchHistory(itemToRecord)
+            }
             _youtubePlayerInitialItem.value = initialItem
             _youtubePlayerUrl.value = normalized
         } else {
@@ -538,14 +555,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun ensureHomeFeedLoaded() {
         if (!hasInitializedFeed) {
             hasInitializedFeed = true
-            loadHomeFeed(category = _selectedFeedCategory.value, forceRefresh = true)
+            feedRefreshSeed += 1
+            loadHomeFeed(category = _selectedFeedCategory.value, forceRefresh = true, isPullRefresh = false)
         }
     }
 
     fun selectFeedCategory(category: FeedCategory) {
         _feedCustomQuery.value = null
         _selectedFeedCategory.value = category
-        loadHomeFeed(category = category, customQuery = null, forceRefresh = true)
+        feedRefreshSeed += 1
+        loadHomeFeed(category = category, customQuery = null, forceRefresh = true, isPullRefresh = false)
     }
 
     fun searchInHomeFeed(query: String) {
@@ -555,23 +574,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _feedCustomQuery.value = clean
-        loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true)
+        loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true, isPullRefresh = false)
     }
 
-    fun refreshHomeFeed() {
+    fun refreshFeedIfStale(minIntervalMs: Long = 20_000L) {
+        if (!hasInitializedFeed || _feedCustomQuery.value != null) return
+        if (System.currentTimeMillis() - lastFeedLoadedAtMs >= minIntervalMs) {
+            refreshHomeFeed(isPullToRefresh = true)
+        }
+    }
+
+    fun refreshHomeFeed(isPullToRefresh: Boolean = true) {
+        feedRefreshSeed += 1
         loadHomeFeed(
             category = _selectedFeedCategory.value,
             customQuery = _feedCustomQuery.value,
-            forceRefresh = true
+            forceRefresh = true,
+            isPullRefresh = isPullToRefresh
         )
     }
 
     private fun loadHomeFeed(
         category: FeedCategory,
         customQuery: String? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        isPullRefresh: Boolean = false
     ) {
-        val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.query
+        val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.queryForSeed(feedRefreshSeed)
         val isCustom = !customQuery.isNullOrBlank()
         if (!forceRefresh) {
             val current = _feedState.value
@@ -580,27 +609,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         feedLoadJob?.cancel()
-        _feedState.value = FeedUiState.Loading
+        if (isPullRefresh && _feedState.value is FeedUiState.Success) {
+            _isFeedRefreshing.value = true
+        } else {
+            _feedState.value = FeedUiState.Loading
+        }
+        val currentSeed = feedRefreshSeed
         feedLoadJob = viewModelScope.launch {
             val result = feedRepo.fetchVideos(
                 query = activeQuery,
                 category = category,
                 isCustomSearch = isCustom,
-                limit = 24
+                limit = 24,
+                refreshSeed = currentSeed
             )
+            _isFeedRefreshing.value = false
             _feedState.value = result.fold(
                 onSuccess = { videos ->
                     if (videos.isEmpty()) {
                         FeedUiState.Error("কোনো ভিডিও পাওয়া যায়নি। অন্য ক্যাটাগরি বা সার্চ চেষ্টা করুন।", category)
                     } else {
-                        FeedUiState.Success(videos = videos, category = category, query = activeQuery)
+                        // Prioritize fresh unseen videos first on reopen / pull-to-refresh
+                        val ordered = if (!isCustom && seenFeedVideoIds.isNotEmpty()) {
+                            val unseen = videos.filter { it.videoId !in seenFeedVideoIds }
+                            val seen = videos.filter { it.videoId in seenFeedVideoIds }.shuffled()
+                            (unseen + seen).distinctBy { it.videoId }
+                        } else {
+                            videos
+                        }
+                        if (!isCustom) {
+                            if (seenFeedVideoIds.size > 160) seenFeedVideoIds.clear()
+                            ordered.take(12).forEach { seenFeedVideoIds.add(it.videoId) }
+                        }
+                        lastFeedLoadedAtMs = System.currentTimeMillis()
+                        FeedUiState.Success(videos = ordered, category = category, query = activeQuery)
                     }
                 },
                 onFailure = { error ->
-                    FeedUiState.Error(
-                        message = error.message ?: "ভিডিও ফিড লোড করা যায়নি। ইন্টারনেট চেক করুন।",
-                        category = category
-                    )
+                    val existing = _feedState.value
+                    if (isPullRefresh && existing is FeedUiState.Success) {
+                        existing
+                    } else {
+                        FeedUiState.Error(
+                            message = error.message ?: "ভিডিও ফিড লোড করা যায়নি। ইন্টারনেট চেক করুন।",
+                            category = category
+                        )
+                    }
                 }
             )
         }
@@ -1381,6 +1435,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setRepeatModePref(mode: String) = app.userSettings.setRepeatModePref(mode)
     fun setShuffleModePref(enabled: Boolean) = app.userSettings.setShuffleModePref(enabled)
     fun setDefaultSleepTimerMinutes(mins: Int) = app.userSettings.setDefaultSleepTimerMinutes(mins)
+    fun setAutoPlayNext(enabled: Boolean) = app.userSettings.setAutoPlayNext(enabled)
+    fun setWifiStreamQuality(qualityCode: String) = app.userSettings.setWifiStreamQuality(qualityCode)
+    fun setMobileStreamQuality(qualityCode: String) = app.userSettings.setMobileStreamQuality(qualityCode)
+    fun recordWatchHistory(item: FeedVideoItem) = app.userSettings.recordWatchHistory(item)
+    fun removeWatchHistoryItem(videoId: String) = app.userSettings.removeWatchHistoryItem(videoId)
+    fun clearWatchHistory() = app.userSettings.clearWatchHistory()
+    fun toggleFavoriteVideo(item: FeedVideoItem): Boolean = app.userSettings.toggleFavoriteVideo(item)
+    fun removeFavoriteVideo(videoId: String) = app.userSettings.removeFavoriteVideo(videoId)
     fun setLockscreenControls(enabled: Boolean) = app.userSettings.setLockScreenControls(enabled)
 
     // ==========================================

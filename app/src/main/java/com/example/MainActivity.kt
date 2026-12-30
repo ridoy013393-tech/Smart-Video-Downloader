@@ -265,6 +265,10 @@ fun MainAppContent(
     val youtubePlayerInitialItem by viewModel.youtubePlayerInitialItem.collectAsStateWithLifecycle()
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
     val quickDownloadState by viewModel.quickDownloadState.collectAsStateWithLifecycle()
+    val autoPlayNext by viewModel.autoPlayNext.collectAsStateWithLifecycle()
+    val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
+    val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
+    val favoriteVideos by viewModel.favoriteVideos.collectAsStateWithLifecycle()
     val hasFullscreenOverlay = browserUrl != null || youtubePlayerUrl != null
 
     val screens = listOf(
@@ -646,10 +650,30 @@ fun MainAppContent(
         val activeYtUrl = youtubePlayerUrl
         if (activeYtUrl != null) {
             val relatedList = (feedState as? com.example.data.remote.FeedUiState.Success)?.videos.orEmpty()
+            val activeYtId = remember(activeYtUrl) { com.example.util.SmartInputRouter.extractYouTubeVideoId(activeYtUrl) }
+            val isActiveFavorite = remember(activeYtId, favoriteVideos) {
+                activeYtId != null && favoriteVideos.any { it.videoId == activeYtId }
+            }
+            val preferredQualityForNetwork = remember(activeYtUrl, wifiStreamQuality, mobileStreamQuality) {
+                if (com.example.util.NetworkHelper.isWifiConnected(context)) wifiStreamQuality else mobileStreamQuality
+            }
             com.example.ui.components.YouTubeCleanPlayerOverlay(
                 videoUrl = activeYtUrl,
                 initialItem = youtubePlayerInitialItem,
                 relatedVideos = relatedList,
+                autoPlayNext = autoPlayNext,
+                isFavorite = isActiveFavorite,
+                initialPreferredQuality = preferredQualityForNetwork,
+                onToggleAutoPlayNext = { enabled -> viewModel.setAutoPlayNext(enabled) },
+                onToggleFavorite = { item ->
+                    val added = viewModel.toggleFavoriteVideo(item)
+                    android.widget.Toast.makeText(
+                        context,
+                        if (added) "পছন্দের তালিকায় সেভ হয়েছে" else "পছন্দের তালিকা থেকে সরানো হয়েছে",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onVideoPlayed = { item -> viewModel.recordWatchHistory(item) },
                 onSelectVideo = { selected ->
                     viewModel.openYouTubeCleanPlayer(selected.watchUrl, selected)
                 },

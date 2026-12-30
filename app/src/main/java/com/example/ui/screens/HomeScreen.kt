@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
@@ -63,12 +64,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +143,7 @@ private data class SiteShortcut(
     val url: String
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
@@ -167,7 +171,10 @@ fun HomeScreen(
     val aiSummaryError by viewModel.aiSummaryError.collectAsStateWithLifecycle()
     val aiChatMessages by viewModel.aiChatMessages.collectAsStateWithLifecycle()
     val isAiChatLoading by viewModel.isAiChatLoading.collectAsStateWithLifecycle()
+    val favoriteVideos by viewModel.favoriteVideos.collectAsStateWithLifecycle()
+    val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     var showAiChatSheet by remember { mutableStateOf(false) }
+    var showSavedSheet by remember { mutableStateOf(false) }
 
     // Format selection preference on Home: Video or Audio
     var selectedFormatMode by remember { mutableStateOf<MediaType>(MediaType.VIDEO) }
@@ -184,31 +191,58 @@ fun HomeScreen(
     val uiScope = rememberCoroutineScope()
     val selectedFeedCategory by viewModel.selectedFeedCategory.collectAsStateWithLifecycle()
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
+    val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
     val feedCustomQuery by viewModel.feedCustomQuery.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.ensureHomeFeedLoaded()
     }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        var sawPause = false
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> sawPause = true
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    if (sawPause) {
+                        sawPause = false
+                        viewModel.refreshFeedIfStale()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val shortcuts = remember {
         listOf(
             SiteShortcut(id = "youtube", label = "YouTube", url = "https://m.youtube.com"),
+            SiteShortcut(id = "google", label = "Google", url = "https://www.google.com"),
             SiteShortcut(id = "facebook", label = "Facebook", url = "https://m.facebook.com"),
             SiteShortcut(id = "tiktok", label = "TikTok", url = "https://www.tiktok.com"),
-            SiteShortcut(id = "instagram", label = "Instagram", url = "https://www.instagram.com"),
-            SiteShortcut(id = "sites", label = "Sites", url = "https://www.google.com")
+            SiteShortcut(id = "instagram", label = "Instagram", url = "https://www.instagram.com")
         )
     }
 
-    LazyColumn(
-        state = listState,
+    PullToRefreshBox(
+        isRefreshing = isFeedRefreshing,
+        onRefresh = { viewModel.refreshHomeFeed(isPullToRefresh = true) },
         modifier = modifier
             .fillMaxSize()
             .background(ElegantDarkBg)
-            .testTag("home_screen"),
-        contentPadding = PaddingValues(top = 10.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ElegantDarkBg)
+                .testTag("home_screen"),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // 1. Clean Top Omnibox Header (Search / Enter URL + Theme Toggle + Queue Badge)
         item(contentType = "header") {
             Row(
@@ -264,8 +298,8 @@ fun HomeScreen(
                         ) {
                             if (inputUrl.isEmpty()) {
                                 Text(
-                                    text = "Search or enter url",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                    text = "গান, ভিডিও খুঁজুন বা লিংক দিন",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                     color = ElegantTextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -281,13 +315,25 @@ fun HomeScreen(
                                 ),
                                 cursorBrush = SolidColor(if (isBrowserIntent) AccentCyan else ElegantLavender),
                                 keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Go
+                                    keyboardType = KeyboardType.Text,
+                                    imeAction = ImeAction.Search
                                 ),
                                 keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        keyboardController?.hide()
+                                        if (inputIntent is SmartInputIntent.OpenBrowser && inputIntent.isSearchQuery) {
+                                            viewModel.searchInHomeFeed(inputUrl)
+                                        } else {
+                                            viewModel.submitSmartInput(inputUrl)
+                                        }
+                                    },
                                     onGo = {
                                         keyboardController?.hide()
-                                        viewModel.submitSmartInput(inputUrl)
+                                        if (inputIntent is SmartInputIntent.OpenBrowser && inputIntent.isSearchQuery) {
+                                            viewModel.searchInHomeFeed(inputUrl)
+                                        } else {
+                                            viewModel.submitSmartInput(inputUrl)
+                                        }
                                     }
                                 ),
                                 modifier = Modifier
@@ -622,306 +668,298 @@ fun HomeScreen(
             }
         }
 
-        // 4. Clean Download Control Card (Format Switcher + Smart Primary Action + Batch & AI)
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = ElegantDarkSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 2.dp),
-                border = BorderStroke(1.dp, ElegantDarkBorder)
-            ) {
+        // 4. Smart Intent Strip (ONLY shown when typing/pasting — zero clutter when idle!)
+        if (inputUrl.isNotBlank()) {
+            item(contentType = "smart_intent_bar") {
+                val inputYtId = remember(inputUrl) { SmartInputRouter.extractYouTubeVideoId(inputUrl) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Video (MP4) / Audio (MP3) Segmented Pill Switcher
+                    when (val intent = inputIntent) {
+                        is SmartInputIntent.OpenBrowser -> {
+                            if (intent.isSearchQuery) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.searchInHomeFeed(inputUrl)
+                                        },
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ElegantLavender,
+                                            contentColor = if (isDark) ElegantDeepPlum else Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1.1f)
+                                            .height(46.dp)
+                                            .testTag("home_search_in_feed_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "ভিডিও খুঁজুন",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.submitSmartInput(inputUrl)
+                                        },
+                                        shape = RoundedCornerShape(24.dp),
+                                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = AccentCyan.copy(alpha = 0.1f),
+                                            contentColor = AccentCyan
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(46.dp)
+                                            .testTag("download_button")
+                                    ) {
+                                        Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Google-এ খুঁজুন",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        viewModel.submitSmartInput(inputUrl)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AccentCyan,
+                                        contentColor = ElegantDarkBg
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("download_button")
+                                ) {
+                                    Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "ব্রাউজারে খুলুন",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        is SmartInputIntent.DirectDownload -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        viewModel.submitSmartInput(inputUrl)
+                                    },
+                                    enabled = analysisState !is AnalysisUiState.Loading,
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ElegantLavender,
+                                        contentColor = if (isDark) ElegantDeepPlum else Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                        .testTag("download_button")
+                                ) {
+                                    if (analysisState is AnalysisUiState.Loading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = if (isDark) ElegantDeepPlum else Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("খুঁজছি...", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    } else {
+                                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("ডাউনলোড অপশন", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
+                                }
+
+                                if (inputYtId != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            viewModel.openYouTubeCleanPlayer(inputUrl)
+                                        },
+                                        shape = RoundedCornerShape(24.dp),
+                                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.65f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = AccentCyan.copy(alpha = 0.12f),
+                                            contentColor = AccentCyan
+                                        ),
+                                        modifier = Modifier
+                                            .height(46.dp)
+                                            .testTag("home_play_clean_yt_btn")
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("দেখুন", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+
+                        is SmartInputIntent.BatchDownload -> {
+                            Button(
+                                onClick = {
+                                    keyboardController?.hide()
+                                    viewModel.submitSmartInput(inputUrl)
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElegantLavender,
+                                    contentColor = if (isDark) ElegantDeepPlum else Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .testTag("download_button")
+                            ) {
+                                Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("${intent.count} টি লিংক ডাউনলোড", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+
+                        SmartInputIntent.Empty -> Unit
+                    }
+                }
+            }
+        }
+
+        // 4b. Slim 1-Row Quick Tools Strip (Saved + Batch Links + AI Assistant)
+        item(contentType = "quick_tools") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = { showSavedSheet = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = ElegantDarkSurface,
+                    border = BorderStroke(1.dp, ElegantDarkBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .testTag("home_saved_videos_button")
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(ElegantDarkBg)
-                            .border(1.dp, ElegantDarkBorder, RoundedCornerShape(14.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        FormatSegmentTab(
-                            selected = selectedFormatMode == MediaType.VIDEO,
-                            icon = Icons.Filled.Movie,
-                            label = "Video (MP4)",
-                            onClick = { selectedFormatMode = MediaType.VIDEO },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("filter_video_mode")
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFFFF4D6D),
+                            modifier = Modifier.size(15.dp)
                         )
-
-                        FormatSegmentTab(
-                            selected = selectedFormatMode == MediaType.AUDIO,
-                            icon = Icons.Filled.Audiotrack,
-                            label = "Audio (MP3)",
-                            onClick = { selectedFormatMode = MediaType.AUDIO },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("filter_audio_mode")
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Saved",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ElegantTextPrimary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
+                }
 
-                    // Dynamic Primary Action Button (Browser for sites/search, Download for video links)
-                    val showActionButton = inputUrl.isNotBlank()
-                    AnimatedVisibility(
-                        visible = showActionButton,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        Button(
-                            onClick = {
-                                keyboardController?.hide()
-                                if (isBrowserIntent || inputIntent is SmartInputIntent.BatchDownload) {
-                                    viewModel.submitSmartInput(inputUrl)
-                                } else if (analysisState is AnalysisUiState.Success &&
-                                    inputIntent is SmartInputIntent.DirectDownload &&
-                                    inputIntent.url == (analysisState as AnalysisUiState.Success).metadata.originalUrl
-                                ) {
-                                    val formats = (analysisState as AnalysisUiState.Success).metadata.availableFormats
-                                    val bestOption = formats.firstOrNull { it.mediaType == selectedFormatMode }
-                                        ?: formats.firstOrNull()
-                                    if (bestOption != null) {
-                                        viewModel.startDownload((analysisState as AnalysisUiState.Success).metadata, bestOption)
-                                    }
-                                } else {
-                                    viewModel.submitSmartInput(inputUrl)
-                                }
-                            },
-                            enabled = inputUrl.isNotBlank() && (isBrowserIntent || analysisState !is AnalysisUiState.Loading),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isBrowserIntent) AccentCyan else ElegantLavender,
-                                contentColor = when {
-                                    isBrowserIntent -> ElegantDarkBg
-                                    isDark -> ElegantDeepPlum
-                                    else -> Color.White
-                                },
-                                disabledContainerColor = ElegantDarkCard,
-                                disabledContentColor = ElegantTextSecondary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("download_button")
-                        ) {
-                            if (!isBrowserIntent && analysisState is AnalysisUiState.Loading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = if (isDark) ElegantDeepPlum else Color.White,
-                                    strokeWidth = 2.5.dp
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Analyzing Video...",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
-                            } else if (inputIntent is SmartInputIntent.OpenBrowser) {
-                                Icon(
-                                    imageVector = if (inputIntent.isSearchQuery) Icons.Filled.Search else Icons.Filled.Public,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (inputIntent.isSearchQuery) "Search in Browser" else "Open in Browser",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
-                            } else if (analysisState is AnalysisUiState.Success &&
-                                inputIntent is SmartInputIntent.DirectDownload &&
-                                inputIntent.url == (analysisState as AnalysisUiState.Success).metadata.originalUrl
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (selectedFormatMode == MediaType.AUDIO) "Download Audio (MP3)" else "Download Best Video",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (inputIntent is SmartInputIntent.BatchDownload) {
-                                        "Download ${inputIntent.count} Links"
-                                    } else {
-                                        "Get Download Options"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    // Search directly inside the scrollable Home video feed when typing keywords
-                    AnimatedVisibility(
-                        visible = inputIntent is SmartInputIntent.OpenBrowser && inputIntent.isSearchQuery,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                viewModel.searchInHomeFeed(inputUrl)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = ElegantDeepPlum.copy(alpha = if (isDark) 0.45f else 0.85f),
-                                contentColor = ElegantLavender
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("home_search_in_feed_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Search Videos on Home",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // Instant Clean YouTube Player trigger when a YouTube video link is entered
-                    val inputYtId = remember(inputUrl) { SmartInputRouter.extractYouTubeVideoId(inputUrl) }
-                    AnimatedVisibility(
-                        visible = inputYtId != null,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                viewModel.openYouTubeCleanPlayer(inputUrl)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = AccentCyan.copy(alpha = 0.12f),
-                                contentColor = AccentCyan
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("home_play_clean_yt_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Watch in Clean Player",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // 2-Column Quick Tools Strip (Batch Links + AI Assistant)
+                Surface(
+                    onClick = { viewModel.openBatchDialog() },
+                    shape = RoundedCornerShape(12.dp),
+                    color = ElegantDarkSurface,
+                    border = BorderStroke(1.dp, ElegantDarkBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .testTag("home_batch_links_button")
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Surface(
-                            onClick = { viewModel.openBatchDialog() },
-                            shape = RoundedCornerShape(14.dp),
-                            color = ElegantDarkBg,
-                            border = BorderStroke(1.dp, ElegantDarkBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("home_batch_links_button")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Layers,
-                                    contentDescription = null,
-                                    tint = AccentCyan,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Batch Links",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ElegantTextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Layers,
+                            contentDescription = null,
+                            tint = AccentCyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Batch",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ElegantTextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
 
-                        Surface(
-                            onClick = { showAiChatSheet = true },
-                            shape = RoundedCornerShape(14.dp),
-                            color = ElegantDeepPlum.copy(alpha = if (isDark) 0.55f else 0.85f),
-                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("home_ai_assistant_button")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = ElegantLavender,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "AI Assistant",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ElegantLavender,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                Surface(
+                    onClick = { showAiChatSheet = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = ElegantDeepPlum.copy(alpha = if (isDark) 0.55f else 0.85f),
+                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .testTag("home_ai_assistant_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = ElegantLavender,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "AI",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ElegantLavender,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -1351,6 +1389,7 @@ fun HomeScreen(
         item {
             Spacer(modifier = Modifier.height(8.dp))
         }
+        }
     }
 
     // Batch Download Dialog directly from Home
@@ -1396,6 +1435,24 @@ fun HomeScreen(
             onDismiss = { showAiChatSheet = false }
         )
     }
+
+    // Saved Favorites & Watch History Bottom Sheet
+    if (showSavedSheet) {
+        com.example.ui.components.SavedVideosBottomSheet(
+            favoriteVideos = favoriteVideos,
+            watchHistory = watchHistory,
+            onPlayVideo = { item ->
+                viewModel.openYouTubeCleanPlayer(item.watchUrl, item)
+            },
+            onRemoveFavorite = { vid -> viewModel.removeFavoriteVideo(vid) },
+            onRemoveHistory = { vid -> viewModel.removeWatchHistoryItem(vid) },
+            onClearHistory = {
+                viewModel.clearWatchHistory()
+                Toast.makeText(context, "হিস্ট্রি মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showSavedSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -1415,6 +1472,7 @@ private fun SiteShortcutTile(
     ) {
         val bgBrush = when (shortcut.id) {
             "youtube" -> Brush.linearGradient(listOf(Color(0xFFFF2424), Color(0xFFD91616)))
+            "google" -> Brush.linearGradient(listOf(Color(0xFF4285F4), Color(0xFF34A853)))
             "facebook" -> Brush.linearGradient(listOf(Color(0xFF1E88FF), Color(0xFF1464D2)))
             "tiktok" -> Brush.linearGradient(listOf(Color(0xFF111827), Color(0xFF1F2937)))
             "instagram" -> Brush.linearGradient(
@@ -1460,6 +1518,16 @@ private fun SiteShortcutTile(
                                 )
                             }
                         }
+                    }
+                    "google" -> {
+                        Text(
+                            text = "G",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 27.sp
+                            ),
+                            color = Color.White
+                        )
                     }
                     "facebook" -> {
                         Text(

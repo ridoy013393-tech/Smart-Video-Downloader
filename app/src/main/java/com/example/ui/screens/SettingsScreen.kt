@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Vibration
@@ -112,6 +114,9 @@ fun SettingsScreen(
     val maxConcurrentDownloads by viewModel.maxConcurrentDownloads.collectAsStateWithLifecycle()
     val downloadAcceleration by viewModel.downloadAcceleration.collectAsStateWithLifecycle()
     val bufferSizeKb by viewModel.bufferSizeKb.collectAsStateWithLifecycle()
+    val autoPlayNext by viewModel.autoPlayNext.collectAsStateWithLifecycle()
+    val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
+    val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
@@ -120,6 +125,8 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showAudioQualityDialog by remember { mutableStateOf(false) }
+    var showWifiQualityDialog by remember { mutableStateOf(false) }
+    var showMobileQualityDialog by remember { mutableStateOf(false) }
     var showConcurrentDialog by remember { mutableStateOf(false) }
     var showBufferSizeDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
@@ -221,6 +228,40 @@ fun SettingsScreen(
                 subtitle = "$bufferSizeKb KB (Larger buffer boosts high-speed writes)",
                 onClick = { showBufferSizeDialog = true },
                 testTag = "setting_item_buffer_size"
+            )
+        }
+
+        // ==========================================
+        // 1b. SMART PLAYBACK & NETWORK QUALITY
+        // ==========================================
+        SettingsSection(title = "SMART PLAYBACK & DATA") {
+            SettingsToggleItem(
+                icon = Icons.Filled.SkipNext,
+                title = "Auto-Play Next Video",
+                subtitle = "Automatically play the next recommended video when current one ends",
+                checked = autoPlayNext,
+                onCheckedChange = { viewModel.setAutoPlayNext(it) },
+                testTag = "setting_toggle_auto_play_next"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.Wifi,
+                title = "Wi-Fi Stream Quality",
+                subtitle = streamQualityLabel(wifiStreamQuality),
+                onClick = { showWifiQualityDialog = true },
+                testTag = "setting_item_wifi_stream_quality"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
+                icon = Icons.Filled.SignalCellularAlt,
+                title = "Mobile Data Stream Quality",
+                subtitle = streamQualityLabel(mobileStreamQuality),
+                onClick = { showMobileQualityDialog = true },
+                testTag = "setting_item_mobile_stream_quality"
             )
         }
 
@@ -582,6 +623,73 @@ fun SettingsScreen(
             containerColor = ElegantDarkSurface
         )
     }
+
+    // 6. Wi-Fi Stream Quality Dialog
+    if (showWifiQualityDialog) {
+        val options = listOf("auto", "hd1080", "hd720", "large", "medium")
+        AlertDialog(
+            onDismissRequest = { showWifiQualityDialog = false },
+            title = { Text("Wi-Fi Stream Quality", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    options.forEach { code ->
+                        ThemeOption(
+                            title = streamQualityLabel(code),
+                            selected = wifiStreamQuality == code,
+                            onSelect = {
+                                viewModel.setWifiStreamQuality(code)
+                                showWifiQualityDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWifiQualityDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+
+    // 7. Mobile Data Stream Quality Dialog
+    if (showMobileQualityDialog) {
+        val options = listOf("auto", "hd720", "large", "medium", "small")
+        AlertDialog(
+            onDismissRequest = { showMobileQualityDialog = false },
+            title = { Text("Mobile Data Stream Quality", color = ElegantTextPrimary) },
+            text = {
+                Column {
+                    options.forEach { code ->
+                        ThemeOption(
+                            title = streamQualityLabel(code),
+                            selected = mobileStreamQuality == code,
+                            onSelect = {
+                                viewModel.setMobileStreamQuality(code)
+                                showMobileQualityDialog = false
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMobileQualityDialog = false }) {
+                    Text("Done", color = ElegantLavender)
+                }
+            },
+            containerColor = ElegantDarkSurface
+        )
+    }
+}
+
+private fun streamQualityLabel(code: String): String = when (code) {
+    "hd1080" -> "1080p Full HD"
+    "hd720" -> "720p HD"
+    "large" -> "480p SD"
+    "medium" -> "360p (Data Saver)"
+    "small" -> "240p (Ultra Saver)"
+    else -> "Auto (Recommended)"
 }
 
 @Composable
