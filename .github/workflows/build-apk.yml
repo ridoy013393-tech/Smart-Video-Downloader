@@ -83,10 +83,10 @@ jobs:
 
       - name: Auto-Bump Version for This Build
         run: |
-          BASE_CODE=17
+          BASE_CODE=18
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
           AUTO_CODE=$((BASE_CODE + RUN_NUM))
-          AUTO_NAME="1.7.${RUN_NUM}"
+          AUTO_NAME="1.8.${RUN_NUM}"
           echo "Auto-bumping version to v${AUTO_NAME} (versionCode=${AUTO_CODE})"
           sed -i -E "s/versionCode = [0-9]+/versionCode = ${AUTO_CODE}/" app/build.gradle.kts
           sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${AUTO_NAME}\"/" app/build.gradle.kts
@@ -101,8 +101,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.7.0")}"
-          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "17")}"
+          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.8.0")}"
+          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "18")}"
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -129,12 +129,13 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Smooth draggable & tappable YouTube timeline scrub bar with floating live timestamp tooltip and quick-seek controls (-10s / Play / +10s)
-            - Added Auto-Play Next video & live Sleep Timer inside the player
-            - Added Watch History & Favorites (Saved) sheet accessible from Home
-            - Added Smart Network Stream Quality (separate Wi-Fi & Mobile Data quality defaults in Settings)
-            - Automatic monotonic version bumping on every build for reliable in-app download & install
-            - Full lock-screen & notification-shade media controls with Audio Mode screen-off playback
+            - Added Bengali & English Voice Search right inside the Home search bar
+            - Added live YouTube search auto-suggestions while typing
+            - Added vertical swipe controls for Brightness (left) & Volume (right) inside the video player
+            - Added Screen Lock / Unlock button to prevent accidental touches while watching
+            - Added Single Video Loop / Repeat toggle inside player settings
+            - Fixed Android 7.0/7.1 HLS muxer compatibility, ScheduledDownloadReceiver intent check, Locale formatting warnings, and smoother Android 12+ Auto-PiP
+            - Cleaned up unused resources and leftover empty directories
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

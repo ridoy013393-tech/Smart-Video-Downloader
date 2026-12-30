@@ -142,6 +142,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var feedLoadJob: Job? = null
     private var hasInitializedFeed = false
 
+    // Live Search Auto-Suggestions (YouTube Bengali/English autocomplete)
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+    private var searchSuggestJob: Job? = null
+
     // Network Connectivity State
     val isOnline: StateFlow<Boolean> = NetworkHelper.observeNetworkState(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -272,9 +277,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_analysisState.value is AnalysisUiState.Error) {
             _analysisState.value = AnalysisUiState.Idle
         }
+        searchSuggestJob?.cancel()
+        val trimmed = newUrl.trim()
+        val isSearchLike = trimmed.length >= 2 &&
+            !trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true) &&
+            !trimmed.contains(".")
+        if (!isSearchLike) {
+            _searchSuggestions.value = emptyList()
+            return
+        }
+        searchSuggestJob = viewModelScope.launch {
+            delay(220L)
+            val list = feedRepo.fetchSearchSuggestions(trimmed)
+            if (_inputUrl.value.trim() == trimmed) {
+                _searchSuggestions.value = list
+            }
+        }
+    }
+
+    fun dismissSearchSuggestions() {
+        searchSuggestJob?.cancel()
+        _searchSuggestions.value = emptyList()
     }
 
     fun clearInput() {
+        searchSuggestJob?.cancel()
+        _searchSuggestions.value = emptyList()
         _inputUrl.value = ""
         _analysisState.value = AnalysisUiState.Idle
     }
@@ -569,6 +598,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun searchInHomeFeed(query: String) {
         val clean = query.trim()
+        searchSuggestJob?.cancel()
+        _searchSuggestions.value = emptyList()
         if (clean.isBlank()) {
             selectFeedCategory(_selectedFeedCategory.value)
             return

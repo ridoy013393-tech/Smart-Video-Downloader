@@ -1,9 +1,5 @@
 <resources>
     <string name="app_name">Smart Video Downloader</string>
-    <string name="paste_video_url">Paste Video URL</string>
-    <string name="analyze_download">Analyze / Download</string>
-    <string name="paste_from_clipboard">Paste from Clipboard</string>
-    <string name="clipboard_detected">Video link detected — Paste Now</string>
     <string name="download_channel_name">Video Downloads</string>
     <string name="download_channel_desc">Shows progress of active video and audio downloads</string>
     <string name="alert_channel_name">Download Alerts &amp; Completion</string>

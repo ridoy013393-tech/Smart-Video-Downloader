@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import java.util.Locale
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -666,5 +667,5 @@ private val ElegantLavenderLight = Color(0xFFD4BEE4)
 private fun formatBytes(bytes: Long): String {
     if (bytes <= 0) return "0 MB"
     val mb = bytes / (1024.0 * 1024.0)
-    return String.format("%.1f MB", mb)
+    return String.format(Locale.US, "%.1f MB", mb)
 }

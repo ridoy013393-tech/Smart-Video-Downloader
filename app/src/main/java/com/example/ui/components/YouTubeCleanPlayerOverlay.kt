@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +58,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -67,10 +71,14 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -272,8 +280,23 @@ fun YouTubeCleanPlayerOverlay(
     var playerErrorText by remember(videoId) { mutableStateOf<String?>(null) }
     var scrubTrackWidthPx by remember { mutableIntStateOf(0) }
     var stageWidthPx by remember { mutableIntStateOf(0) }
+    var stageHeightPx by remember { mutableIntStateOf(0) }
+    var isScreenLocked by remember(videoId) { mutableStateOf(false) }
+    var showUnlockPill by remember { mutableStateOf(false) }
+    var unlockPillTick by remember { mutableIntStateOf(0) }
+    var isLoopEnabled by remember { mutableStateOf(false) }
+    var gestureHudMode by remember { mutableStateOf<String?>(null) }
+    var gestureHudPercent by remember { mutableIntStateOf(0) }
+    var gestureHudTick by remember { mutableIntStateOf(0) }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    val originalWindowBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness ?: -1f
+    }
     val currentDurationState = rememberUpdatedState(durationSeconds)
     val currentAutoPlayNextState = rememberUpdatedState(autoPlayNext)
+    val currentLoopEnabledState = rememberUpdatedState(isLoopEnabled)
     val currentRelatedVideosState = rememberUpdatedState(relatedVideos)
     val currentOnSelectVideoState = rememberUpdatedState(onSelectVideo)
 
@@ -553,6 +576,22 @@ fun YouTubeCleanPlayerOverlay(
         }
     }
 
+    // Auto-clear brightness / volume vertical swipe HUD
+    LaunchedEffect(gestureHudTick) {
+        if (gestureHudMode != null) {
+            delay(900L)
+            gestureHudMode = null
+        }
+    }
+
+    // Auto-hide Unlock pill when screen is locked
+    LaunchedEffect(unlockPillTick, isScreenLocked) {
+        if (isScreenLocked && showUnlockPill) {
+            delay(2500L)
+            showUnlockPill = false
+        }
+    }
+
     // Lifecycle handling: NEVER pause WebView when Audio Mode is active!
     DisposableEffect(lifecycleOwner, isAudioOnly) {
         val observer = LifecycleEventObserver { _, event ->
@@ -595,6 +634,9 @@ fun YouTubeCleanPlayerOverlay(
             activity?.let { act ->
                 try {
                     act.requestedOrientation = originalOrientation
+                    val lp = act.window.attributes
+                    lp.screenBrightness = originalWindowBrightness
+                    act.window.attributes = lp
                     WindowCompat.getInsetsController(act.window, hostView)
                         .show(WindowInsetsCompat.Type.systemBars())
                 } catch (_: Exception) {
@@ -773,7 +815,10 @@ fun YouTubeCleanPlayerOverlay(
                                                         0 -> {
                                                             isPlaying = false
                                                             isBuffering = false
-                                                            if (currentAutoPlayNextState.value && !hasAutoAdvancedForVideo) {
+                                                            if (currentLoopEnabledState.value) {
+                                                                currentSeconds = 0f
+                                                                execJs("if (window.__ytSeekTo) window.__ytSeekTo(0); if (window.__ytPlay) window.__ytPlay();")
+                                                            } else if (currentAutoPlayNextState.value && !hasAutoAdvancedForVideo) {
                                                                 val list = currentRelatedVideosState.value
                                                                 val currentIdx = list.indexOfFirst { it.videoId == videoId }
                                                                 val nextItem = if (currentIdx >= 0 && currentIdx + 1 < list.size) {
@@ -1132,20 +1177,33 @@ fun YouTubeCleanPlayerOverlay(
                         }
                         val sleepLabel = sleepTimerRemainingSec?.let { formatTimerBadge(it) }
 
-                        // Transparent single-tap / double-tap gesture canvas over the video
+                        // Transparent single-tap / double-tap / vertical swipe (brightness & volume) gesture canvas
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .onSizeChanged { stageWidthPx = it.width }
-                                .pointerInput(videoId) {
+                                .onSizeChanged {
+                                    stageWidthPx = it.width
+                                    stageHeightPx = it.height
+                                }
+                                .pointerInput(videoId, isScreenLocked) {
                                     detectTapGestures(
                                         onTap = {
-                                            showPlayerControls = !showPlayerControls
-                                            if (showPlayerControls) {
-                                                controlsInteractionTick += 1
+                                            if (isScreenLocked) {
+                                                showUnlockPill = !showUnlockPill
+                                                if (showUnlockPill) unlockPillTick += 1
+                                            } else {
+                                                showPlayerControls = !showPlayerControls
+                                                if (showPlayerControls) {
+                                                    controlsInteractionTick += 1
+                                                }
                                             }
                                         },
                                         onDoubleTap = { offset ->
+                                            if (isScreenLocked) {
+                                                showUnlockPill = true
+                                                unlockPillTick += 1
+                                                return@detectTapGestures
+                                            }
                                             val w = stageWidthPx.toFloat().coerceAtLeast(1f)
                                             val frac = offset.x / w
                                             when {
@@ -1164,6 +1222,75 @@ fun YouTubeCleanPlayerOverlay(
                                                     showPlayerControls = true
                                                     controlsInteractionTick += 1
                                                 }
+                                            }
+                                        }
+                                    )
+                                }
+                                .pointerInput(videoId, isScreenLocked) {
+                                    if (isScreenLocked) return@pointerInput
+                                    var isLeftSide = false
+                                    var isRightSide = false
+                                    var startBrightness = 0.5f
+                                    var startVolume = 0
+                                    var totalDragY = 0f
+                                    var maxVolume = 15
+                                    detectVerticalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            val w = stageWidthPx.toFloat().coerceAtLeast(1f)
+                                            val fracX = startOffset.x / w
+                                            isLeftSide = fracX < 0.45f
+                                            isRightSide = fracX > 0.55f
+                                            totalDragY = 0f
+                                            if (isLeftSide) {
+                                                val currentLp = activity?.window?.attributes?.screenBrightness ?: -1f
+                                                startBrightness = if (currentLp in 0f..1f) {
+                                                    currentLp
+                                                } else {
+                                                    try {
+                                                        val sysB = Settings.System.getInt(
+                                                            context.contentResolver,
+                                                            Settings.System.SCREEN_BRIGHTNESS
+                                                        )
+                                                        (sysB / 255f).coerceIn(0.05f, 1f)
+                                                    } catch (_: Exception) {
+                                                        0.5f
+                                                    }
+                                                }
+                                            } else if (isRightSide) {
+                                                maxVolume = (audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
+                                                startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            if (!isLeftSide && !isRightSide) return@detectVerticalDragGestures
+                                            change.consume()
+                                            totalDragY -= dragAmount
+                                            val rangePx = stageHeightPx.toFloat().coerceAtLeast(180f) * 0.72f
+                                            val deltaFrac = totalDragY / rangePx
+                                            if (isLeftSide) {
+                                                val act = activity ?: return@detectVerticalDragGestures
+                                                val newBrightness = (startBrightness + deltaFrac).coerceIn(0.05f, 1f)
+                                                try {
+                                                    val lp = act.window.attributes
+                                                    lp.screenBrightness = newBrightness
+                                                    act.window.attributes = lp
+                                                } catch (_: Exception) {
+                                                }
+                                                gestureHudMode = "brightness"
+                                                gestureHudPercent = (newBrightness * 100f).toInt().coerceIn(0, 100)
+                                                gestureHudTick += 1
+                                            } else if (isRightSide) {
+                                                val am = audioManager ?: return@detectVerticalDragGestures
+                                                val newVol = kotlin.math.round(startVolume + deltaFrac * maxVolume)
+                                                    .toInt()
+                                                    .coerceIn(0, maxVolume)
+                                                try {
+                                                    am.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
+                                                } catch (_: Exception) {
+                                                }
+                                                gestureHudMode = "volume"
+                                                gestureHudPercent = ((newVol.toFloat() / maxVolume.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                                                gestureHudTick += 1
                                             }
                                         }
                                     )
@@ -1204,11 +1331,85 @@ fun YouTubeCleanPlayerOverlay(
                                     }
                                 }
                             }
+
+                            // Brightness / Volume Swipe HUD Pill
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = gestureHudMode != null,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                val isBrightness = gestureHudMode == "brightness"
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isBrightness) Icons.Filled.BrightnessHigh else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = if (isBrightness) "Brightness" else "Volume",
+                                            tint = if (isBrightness) Color(0xFFFBBF24) else Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = "${gestureHudPercent}%",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Screen Lock floating Unlock pill
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isScreenLocked && showUnlockPill,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 22.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        isScreenLocked = false
+                                        showUnlockPill = false
+                                        showPlayerControls = true
+                                        controlsInteractionTick += 1
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.78f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    modifier = Modifier.testTag("yt_unlock_screen_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LockOpen,
+                                            contentDescription = "Unlock screen",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "আনলক করুন",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
 
-                        // Screenshot-style fading controls overlay (Top Chevron/Audio/CC/Gear, Center Prev/Play/Next, Bottom Time/Mute/Fullscreen)
+                        // Screenshot-style fading controls overlay (Top Chevron/Lock/Audio/CC/Gear, Center Prev/Play/Next, Bottom Time/Mute/Fullscreen)
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = showPlayerControls,
+                            visible = showPlayerControls && !isScreenLocked,
                             enter = fadeIn(),
                             exit = fadeOut(),
                             modifier = Modifier.fillMaxSize()
@@ -1264,6 +1465,26 @@ fun YouTubeCleanPlayerOverlay(
                                         )
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f))
+                                    }
+
+                                    // Screen Lock toggle (prevents accidental touch/pause)
+                                    IconButton(
+                                        onClick = {
+                                            isScreenLocked = true
+                                            showPlayerControls = false
+                                            showUnlockPill = true
+                                            unlockPillTick += 1
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("yt_overlay_lock_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = "Lock screen controls",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(21.dp)
+                                        )
                                     }
 
                                     // Audio Mode toggle (screen-off ready)
@@ -2123,6 +2344,16 @@ fun YouTubeCleanPlayerOverlay(
                         onClick = {
                             showSettingsDialog = false
                             showSleepTimerDialog = true
+                        }
+                    )
+                    // Loop / Repeat current video row
+                    SettingsQuickRow(
+                        icon = if (isLoopEnabled) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        title = "রিপিট / লুপ ভিডিও",
+                        value = if (isLoopEnabled) "চালু" else "বন্ধ",
+                        valueColor = if (isLoopEnabled) Color(0xFF4ADE80) else YtTextSecondary,
+                        onClick = {
+                            isLoopEnabled = !isLoopEnabled
                         }
                     )
                     // Auto-Play Next row

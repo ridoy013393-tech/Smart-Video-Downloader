@@ -863,6 +863,36 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
         }
     }
 
+    suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        return@withContext try {
+            val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8.name())
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=bn&q=$encoded"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_UA)
+                .header("Accept", "application/json")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val body = resp.body?.string().orEmpty()
+                if (body.isBlank()) return@use emptyList()
+                val root = JSONArray(body)
+                if (root.length() < 2) return@use emptyList()
+                val arr = root.optJSONArray(1) ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotBlank() && size < 7) add(s)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     companion object {
         private const val TAG = "YouTubeFeedRepo"
         private const val DESKTOP_UA =

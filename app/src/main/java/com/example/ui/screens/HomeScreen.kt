@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -50,8 +54,10 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
@@ -176,6 +182,28 @@ fun HomeScreen(
     var showAiChatSheet by remember { mutableStateOf(false) }
     var showSavedSheet by remember { mutableStateOf(false) }
 
+    val selectedFeedCategory by viewModel.selectedFeedCategory.collectAsStateWithLifecycle()
+    val feedState by viewModel.feedState.collectAsStateWithLifecycle()
+    val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
+    val feedCustomQuery by viewModel.feedCustomQuery.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                viewModel.onInputUrlChange(spoken)
+                viewModel.searchInHomeFeed(spoken)
+            }
+        }
+    }
+
     // Format selection preference on Home: Video or Audio
     var selectedFormatMode by remember { mutableStateOf<MediaType>(MediaType.VIDEO) }
     var isOmniboxFocused by remember { mutableStateOf(false) }
@@ -189,10 +217,6 @@ fun HomeScreen(
 
     val listState = rememberLazyListState()
     val uiScope = rememberCoroutineScope()
-    val selectedFeedCategory by viewModel.selectedFeedCategory.collectAsStateWithLifecycle()
-    val feedState by viewModel.feedState.collectAsStateWithLifecycle()
-    val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
-    val feedCustomQuery by viewModel.feedCustomQuery.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.ensureHomeFeedLoaded()
@@ -360,21 +384,33 @@ fun HomeScreen(
                         } else {
                             IconButton(
                                 onClick = {
-                                    val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val text = clip?.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: ""
-                                    if (text.isNotBlank()) {
-                                        viewModel.onInputUrlChange(text)
+                                    try {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(
+                                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                            )
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "গান বা ভিডিওর নাম বলুন...")
+                                        }
+                                        voiceSearchLauncher.launch(intent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "আপনার ফোনে ভয়েস সার্চ সাপোর্ট করছে না।",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .testTag("paste_button")
+                                    .testTag("voice_search_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ContentPaste,
-                                    contentDescription = "Paste",
+                                    imageVector = Icons.Filled.Mic,
+                                    contentDescription = "Voice Search",
                                     tint = ElegantLavender,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -452,6 +488,76 @@ fun HomeScreen(
                                 color = ElegantDarkBg,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (searchSuggestions.isNotEmpty() && inputUrl.isNotBlank()) {
+            item(contentType = "search_suggestions") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ElegantDarkCard,
+                    shadowElevation = if (isDark) 0.dp else 4.dp,
+                    border = BorderStroke(1.dp, ElegantDarkBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .testTag("search_suggestions_card")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        searchSuggestions.forEachIndexed { idx, suggestion ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        viewModel.onInputUrlChange(suggestion)
+                                        viewModel.searchInHomeFeed(suggestion)
+                                    }
+                                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                    .testTag("search_suggestion_$idx"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = ElegantTextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = ElegantTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.onInputUrlChange("$suggestion ") },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NorthWest,
+                                        contentDescription = "Use suggestion",
+                                        tint = ElegantTextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (idx < searchSuggestions.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .height(0.5.dp)
+                                        .background(ElegantDarkBorder)
+                                )
+                            }
                         }
                     }
                 }

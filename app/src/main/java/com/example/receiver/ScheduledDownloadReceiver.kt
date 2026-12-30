@@ -14,14 +14,22 @@ import com.example.SmartDownloaderApplication
 class ScheduledDownloadReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val downloadId = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+        val action = intent.action ?: return
         val app = context.applicationContext as? SmartDownloaderApplication ?: SmartDownloaderApplication.instance
         val repository = app.downloadRepository
 
-        if (downloadId != -1L) {
-            repository.handleScheduledDownloadTrigger(downloadId)
-        } else {
-            repository.checkAndTriggerScheduledDownloads()
+        when (action) {
+            ACTION_SCHEDULED_DOWNLOAD -> {
+                val downloadId = intent.getLongExtra(EXTRA_DOWNLOAD_ID, -1L)
+                if (downloadId != -1L) {
+                    repository.handleScheduledDownloadTrigger(downloadId)
+                } else {
+                    repository.checkAndTriggerScheduledDownloads()
+                }
+            }
+            Intent.ACTION_BOOT_COMPLETED -> {
+                repository.checkAndTriggerScheduledDownloads()
+            }
         }
     }
 

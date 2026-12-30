@@ -946,6 +946,11 @@ fun FullscreenVideoPlayerDialog(
                                         val clampedRatio = videoAspectRatio.coerceIn(0.42f, 2.39f)
                                         val params = PictureInPictureParams.Builder()
                                             .setAspectRatio(Rational((clampedRatio * 1000).toInt(), 1000))
+                                            .apply {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                    setAutoEnterEnabled(true)
+                                                }
+                                            }
                                             .build()
                                         activity?.enterPictureInPictureMode(params)
                                     } catch (_: Exception) {
