@@ -7,10 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,21 +22,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +54,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,27 +64,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.remote.CommentsUiState
 import com.example.data.remote.VideoComment
 import com.example.ui.theme.AccentCyan
-import com.example.ui.theme.ElegantLavender
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 internal val YtStageBg = Color(0xFF0F0F0F)
-internal val YtCardBg = Color(0xFF1A1A1A)
-internal val YtElevatedBg = Color(0xFF272727)
+internal val YtCardBg = Color(0xFF1F1F1F)
+internal val YtElevatedBg = Color(0xFF212121)
 internal val YtTextPrimary = Color(0xFFF1F1F1)
 internal val YtTextSecondary = Color(0xFFAAAAAA)
 internal val YtBorder = Color(0xFF333333)
+internal val YtRed = Color(0xFFFF0000)
 
 @Composable
 internal fun YouTubePlayerDetailsCard(
@@ -85,193 +99,356 @@ internal fun YouTubePlayerDetailsCard(
     publishedText: String,
     description: String,
     isAudioOnly: Boolean,
+    isPlaying: Boolean,
+    isMuted: Boolean,
+    playbackRate: Float,
     qualityLabel: String,
+    onTogglePlayPause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onChangePlaybackRate: (Float) -> Unit,
     onToggleAudioMode: () -> Unit,
     onOpenQualityPicker: () -> Unit,
+    onEnterFullscreen: () -> Unit,
+    onCopyLink: () -> Unit,
     onOpenComments: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
     onOpenInBrowser: () -> Unit
 ) {
     var expandDescription by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    var speedSubmenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Pure flat YouTube watch-page Title + compact metadata line (tap to expand description)
+        // 1. Bold Video Title + Single-Line Handle/Views/Likes/Date/more Strip (matches screenshot exactly)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = description.isNotBlank()) { expandDescription = !expandDescription }
-                .padding(horizontal = 2.dp),
+                .clickable(enabled = description.isNotBlank() || author.isNotBlank()) {
+                    expandDescription = !expandDescription
+                },
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
                 text = title.ifBlank { "YouTube Video" },
-                style = MaterialTheme.typography.titleMedium.copy(
+                style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    lineHeight = 24.sp
+                    fontSize = 19.sp,
+                    lineHeight = 25.sp
                 ),
                 color = YtTextPrimary,
                 maxLines = if (expandDescription) 8 else 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            val metaSummary = remember(viewCountText, publishedText, description) {
-                buildList {
-                    if (viewCountText.isNotBlank()) {
-                        val v = viewCountText.trim()
-                        add(if (v.contains("view", ignoreCase = true)) v else "$v views")
-                    }
-                    if (publishedText.isNotBlank()) add(publishedText)
-                    if (description.isNotBlank()) {
-                        add(if (expandDescription) "less" else "...more")
-                    }
-                }.joinToString("  •  ")
+            val handleText = remember(author) {
+                val clean = author.trim()
+                when {
+                    clean.isBlank() -> ""
+                    clean.startsWith("@") -> clean
+                    else -> "@${clean.replace(" ", "")}"
+                }
             }
 
-            if (metaSummary.isNotBlank()) {
+            val metaAnnotated = remember(handleText, viewCountText, likeCountText, publishedText, description, expandDescription) {
+                buildAnnotatedString {
+                    if (handleText.isNotBlank()) {
+                        withStyle(SpanStyle(color = YtTextPrimary, fontWeight = FontWeight.Medium)) {
+                            append(handleText)
+                        }
+                    }
+                    val parts = buildList {
+                        if (viewCountText.isNotBlank()) {
+                            val v = viewCountText.trim()
+                            add(if (v.contains("view", ignoreCase = true)) v else "$v views")
+                        }
+                        if (likeCountText.isNotBlank()) {
+                            val l = likeCountText.trim()
+                            add(if (l.contains("like", ignoreCase = true)) l else "$l likes")
+                        }
+                        if (publishedText.isNotBlank()) {
+                            add(publishedText.trim())
+                        }
+                    }
+                    if (parts.isNotEmpty()) {
+                        if (handleText.isNotBlank()) append("  ")
+                        withStyle(SpanStyle(color = YtTextSecondary)) {
+                            append(parts.joinToString("  "))
+                        }
+                    }
+                    if (description.isNotBlank()) {
+                        append("  ")
+                        withStyle(SpanStyle(color = YtTextPrimary, fontWeight = FontWeight.SemiBold)) {
+                            append(if (expandDescription) "less" else "more")
+                        }
+                    }
+                }
+            }
+
+            if (metaAnnotated.isNotEmpty()) {
                 Text(
-                    text = metaSummary,
+                    text = metaAnnotated,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
+                        lineHeight = 17.sp
                     ),
-                    color = YtTextSecondary,
-                    maxLines = 1,
+                    maxLines = if (expandDescription) 3 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Channel Row (Circular monogram avatar + bold channel name + compact Audio mode pill)
+        // 2. Clean Channel Avatar + White Action Pill + Minimal White Icon Row (exact screenshot geometry)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            // Left: Channel avatar + crisp white Download pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 CommentAvatar(
                     name = author.ifBlank { "YouTube" },
                     avatarUrl = "",
                     sizeDp = 36
                 )
-                Text(
-                    text = author.ifBlank { "YouTube Channel" },
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
-                    ),
-                    color = YtTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+
+                Surface(
+                    onClick = onDownload,
+                    shape = CircleShape,
+                    color = Color(0xFFF1F1F1),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("yt_player_save_chip_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = "Download",
+                            tint = Color(0xFF0F0F0F),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Download",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            ),
+                            color = Color(0xFF0F0F0F),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
-            Surface(
-                onClick = onToggleAudioMode,
-                shape = CircleShape,
-                color = if (isAudioOnly) Color(0xFF22C55E).copy(alpha = 0.22f) else YtTextPrimary,
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .testTag("yt_player_audio_mode_btn")
+            // Right: Sleek minimalist white icon controls (Audio, Share, Quality, More)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                IconButton(
+                    onClick = onToggleAudioMode,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("yt_player_audio_mode_btn")
                 ) {
                     Icon(
                         imageVector = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
-                        contentDescription = if (isAudioOnly) "Switch to video" else "Audio mode",
-                        tint = if (isAudioOnly) Color(0xFF4ADE80) else YtStageBg,
-                        modifier = Modifier.size(16.dp)
+                        contentDescription = if (isAudioOnly) "Switch to video" else "Audio mode (screen off)",
+                        tint = if (isAudioOnly) Color(0xFF4ADE80) else YtTextPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = if (isAudioOnly) "Video" else "Audio",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        ),
-                        color = if (isAudioOnly) Color(0xFF4ADE80) else YtStageBg,
-                        maxLines = 1,
-                        softWrap = false
+                }
+
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("yt_player_share_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = "Share video",
+                        tint = YtTextPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
+                }
+
+                IconButton(
+                    onClick = onOpenQualityPicker,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("yt_player_quality_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.HighQuality,
+                        contentDescription = "Video quality: $qualityLabel",
+                        tint = if (qualityLabel != "Auto") AccentCyan else YtTextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = {
+                            speedSubmenuExpanded = false
+                            moreMenuExpanded = true
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("yt_player_more_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = "More player options",
+                            tint = YtTextPrimary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = moreMenuExpanded,
+                        onDismissRequest = { moreMenuExpanded = false },
+                        containerColor = YtCardBg
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (isPlaying) "পজ করুন" else "চালু করুন", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = YtTextPrimary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onTogglePlayPause()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isMuted) "আনমিউট করুন" else "মিউট করুন", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                                    contentDescription = null,
+                                    tint = YtTextPrimary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onToggleMute()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("স্পিড (${formatPlaybackSpeed(playbackRate)})", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Speed,
+                                    contentDescription = null,
+                                    tint = AccentCyan
+                                )
+                            },
+                            onClick = {
+                                speedSubmenuExpanded = !speedSubmenuExpanded
+                            }
+                        )
+                        if (speedSubmenuExpanded) {
+                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
+                                val selected = kotlin.math.abs(playbackRate - rate) < 0.05f
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "    ${formatPlaybackSpeed(rate)}",
+                                            color = if (selected) AccentCyan else YtTextSecondary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        speedSubmenuExpanded = false
+                                        onChangePlaybackRate(rate)
+                                    }
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("কোয়ালিটি ($qualityLabel)", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.HighQuality,
+                                    contentDescription = null,
+                                    tint = YtTextPrimary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenQualityPicker()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("ফুলস্ক্রিন", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = null,
+                                    tint = YtTextPrimary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onEnterFullscreen()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("লিংক কপি করুন", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    tint = YtTextSecondary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onCopyLink()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("ব্রাউজারে খুলুন", color = YtTextPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInBrowser,
+                                    contentDescription = null,
+                                    tint = YtTextSecondary
+                                )
+                            },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenInBrowser()
+                            }
+                        )
+                    }
                 }
             }
         }
 
-        // Sleek YouTube-style rounded horizontal pill action bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (likeCountText.isNotBlank()) {
-                PlayerActionPill(
-                    icon = Icons.Filled.ThumbUp,
-                    label = likeCountText,
-                    containerColor = YtElevatedBg,
-                    contentColor = YtTextPrimary,
-                    tag = "yt_player_like_pill",
-                    onClick = {}
-                )
-            }
-            PlayerActionPill(
-                icon = Icons.Filled.Share,
-                label = "Share",
-                containerColor = YtElevatedBg,
-                contentColor = YtTextPrimary,
-                tag = "yt_player_share_btn",
-                onClick = onShare
-            )
-            PlayerActionPill(
-                icon = Icons.AutoMirrored.Filled.Comment,
-                label = if (commentCountText.isNotBlank()) commentCountText else "Comments",
-                containerColor = YtElevatedBg,
-                contentColor = YtTextPrimary,
-                tag = "yt_player_comments_btn",
-                onClick = onOpenComments
-            )
-            PlayerActionPill(
-                icon = Icons.Filled.Download,
-                label = "Download",
-                containerColor = ElegantLavender.copy(alpha = 0.2f),
-                contentColor = ElegantLavender,
-                tag = "yt_player_save_chip_btn",
-                onClick = onDownload
-            )
-            PlayerActionPill(
-                icon = Icons.Filled.HighQuality,
-                label = qualityLabel,
-                containerColor = if (qualityLabel != "Auto") AccentCyan.copy(alpha = 0.2f) else YtElevatedBg,
-                contentColor = if (qualityLabel != "Auto") AccentCyan else YtTextPrimary,
-                tag = "yt_player_quality_btn",
-                onClick = onOpenQualityPicker
-            )
-            PlayerActionPill(
-                icon = Icons.Filled.OpenInBrowser,
-                label = "Browser",
-                containerColor = YtElevatedBg,
-                contentColor = YtTextPrimary,
-                tag = "yt_player_open_browser_chip",
-                onClick = onOpenInBrowser
-            )
-        }
-
-        // Expandable clean description box
+        // Expandable Description Panel
         AnimatedVisibility(
             visible = expandDescription && description.isNotBlank(),
             enter = fadeIn() + expandVertically(),
@@ -282,32 +459,70 @@ internal fun YouTubePlayerDetailsCard(
                 color = YtElevatedBg,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        lineHeight = 19.sp,
-                        fontSize = 13.sp
-                    ),
-                    color = YtTextPrimary.copy(alpha = 0.88f),
-                    modifier = Modifier.padding(14.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (commentCountText.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Comments: $commentCountText",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = YtTextPrimary,
+                                modifier = Modifier.clickable(onClick = onOpenComments)
+                            )
+                        }
+                    }
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            lineHeight = 19.sp,
+                            fontSize = 13.sp
+                        ),
+                        color = YtTextPrimary.copy(alpha = 0.88f)
+                    )
+                }
             }
         }
     }
+}
+
+private fun formatPlaybackSpeed(rate: Float): String {
+    return if (rate == 1.0f) "Normal" else "${rate}x"
 }
 
 @Composable
 internal fun YouTubeCommentsPreviewCard(
     commentCountText: String,
     commentsState: CommentsUiState,
-    onOpenComments: () -> Unit
+    onOpenComments: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val previewComments = remember(commentsState) {
+        (commentsState as? CommentsUiState.Success)?.comments?.take(3).orEmpty()
+    }
+    var activeDot by remember(previewComments) { mutableIntStateOf(0) }
+
+    // Gently cycle through top 3 preview comments like native YouTube carousel
+    LaunchedEffect(previewComments.size) {
+        if (previewComments.size > 1) {
+            while (true) {
+                delay(5500L)
+                activeDot = (activeDot + 1) % previewComments.size
+            }
+        }
+    }
+
     Surface(
         onClick = onOpenComments,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = YtElevatedBg,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 14.dp)
             .testTag("yt_player_comments_preview")
     ) {
         Column(
@@ -317,39 +532,68 @@ internal fun YouTubeCommentsPreviewCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Comments",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    ),
-                    color = YtTextPrimary
-                )
-                if (commentCountText.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     Text(
-                        text = commentCountText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                        color = YtTextSecondary
+                        text = "Comments",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp
+                        ),
+                        color = YtTextPrimary
                     )
+                    if (commentCountText.isNotBlank()) {
+                        Text(
+                            text = commentCountText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                            color = YtTextSecondary
+                        )
+                    }
+                }
+
+                // Exact YouTube screenshot 3-dot pill indicator (elongated white pill + muted dots)
+                val dotCount = if (previewComments.size > 1) previewComments.size else 3
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(dotCount) { idx ->
+                        val isActive = idx == (activeDot % dotCount)
+                        Box(
+                            modifier = Modifier
+                                .width(if (isActive) 14.dp else 5.dp)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isActive) YtTextPrimary else YtTextSecondary.copy(alpha = 0.45f)
+                                )
+                        )
+                    }
                 }
             }
 
             when (commentsState) {
                 is CommentsUiState.Success -> {
-                    val top = commentsState.comments.firstOrNull()
-                    if (top != null) {
+                    val active = previewComments.getOrNull(activeDot % previewComments.size.coerceAtLeast(1))
+                    if (active != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CommentAvatar(name = top.author, avatarUrl = top.authorAvatarUrl, sizeDp = 24)
+                            CommentAvatar(name = active.author, avatarUrl = active.authorAvatarUrl, sizeDp = 26)
                             Text(
-                                text = top.text,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                color = YtTextPrimary.copy(alpha = 0.9f),
+                                text = active.text,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                color = YtTextPrimary.copy(alpha = 0.92f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -381,7 +625,7 @@ internal fun YouTubeCommentsPreviewCard(
                 }
                 CommentsUiState.Idle -> {
                     Text(
-                        text = "ট্যাপ করে দর্শকদের কমেন্ট পড়ুন।",
+                        text = "ট্যাপ করে দর্শকদের কমেন্ট পড়ুন।",
                         style = MaterialTheme.typography.bodySmall,
                         color = YtTextSecondary
                     )
@@ -407,7 +651,7 @@ internal fun YouTubeCommentsOverlayPanel(
             .testTag("yt_comments_sheet")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Subtle YouTube bottom-sheet drag handle
+            // Drag handle pill
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -581,7 +825,7 @@ private fun CommentItemRow(comment: VideoComment) {
 }
 
 @Composable
-private fun CommentAvatar(name: String, avatarUrl: String, sizeDp: Int) {
+internal fun CommentAvatar(name: String, avatarUrl: String, sizeDp: Int) {
     val bgColor = remember(name) {
         val palette = listOf(
             Color(0xFFEF4444), Color(0xFF3B82F6), Color(0xFF10B981),
@@ -607,48 +851,6 @@ private fun CommentAvatar(name: String, avatarUrl: String, sizeDp: Int) {
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerActionPill(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = containerColor,
-        modifier = Modifier
-            .heightIn(min = 38.dp)
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.5.sp
-                ),
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
             )
         }
     }

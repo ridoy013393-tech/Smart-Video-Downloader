@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -187,6 +190,9 @@ private class BackgroundCapableWebView(context: Context) : WebView(context) {
 fun YouTubeCleanPlayerOverlay(
     videoUrl: String,
     initialItem: FeedVideoItem? = null,
+    relatedVideos: List<FeedVideoItem> = emptyList(),
+    onSelectVideo: (FeedVideoItem) -> Unit = {},
+    onDownloadRelated: ((FeedVideoItem) -> Unit)? = null,
     onFetchVideoDetails: (suspend (String) -> Result<VideoDetails>)? = null,
     onFetchComments: (suspend (String) -> Result<List<VideoComment>>)? = null,
     onClose: () -> Unit,
@@ -221,7 +227,6 @@ fun YouTubeCleanPlayerOverlay(
     var durationSeconds by remember { mutableFloatStateOf(0f) }
     var sliderDragSeconds by remember { mutableStateOf<Float?>(null) }
     var playbackRate by remember { mutableFloatStateOf(1f) }
-    var showSpeedMenu by remember { mutableStateOf(false) }
 
     // New features: Audio-only background mode, Resolution selector, Fullscreen chrome toggle
     var isAudioOnly by remember { mutableStateOf(false) }
@@ -512,111 +517,17 @@ fun YouTubeCleanPlayerOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (isFullscreen) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()
+                    if (isFullscreen) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .background(Color.Black)
+                            .statusBarsPadding()
+                            .background(YtStageBg)
+                    }
                 )
         ) {
-            // Minimal Top Header (hidden during landscape fullscreen)
-            AnimatedVisibility(
-                visible = !isFullscreen,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("yt_player_close_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close player",
-                            tint = YtTextPrimary
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = YtTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = when {
-                                isAudioOnly && isPlaying -> "Audio Mode • Screen-Off Ready"
-                                isAudioOnly -> "Audio Mode • Paused"
-                                playerErrorText != null -> "Playback notice"
-                                isBuffering -> "Buffering..."
-                                isPlaying -> "Playing • $qualityChipLabel"
-                                isReady -> "Paused"
-                                else -> "Loading player..."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when {
-                                isAudioOnly && isPlaying -> Color(0xFF4ADE80)
-                                isPlaying -> AccentCyan
-                                else -> YtTextSecondary
-                            },
-                            maxLines = 1
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { onOpenInBrowser(videoUrl) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("yt_player_browser_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInBrowser,
-                            contentDescription = "Open in browser",
-                            tint = YtTextSecondary
-                        )
-                    }
-
-                    Surface(
-                        onClick = { onDownloadClick(videoUrl) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = ElegantLavender.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("yt_player_download_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = "Download video",
-                                tint = ElegantLavender,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = "Save",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ElegantLavender,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Video / Audio Stage
+            // Edge-to-Edge 16:9 Full-Bleed Video / Audio Stage (exact YouTube watch-page top stage)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -906,7 +817,7 @@ fun YouTubeCleanPlayerOverlay(
                                                 fontSize = 10.sp
                                             ),
                                             color = Color(0xFF4ADE80),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             maxLines = 1
                                         )
                                     }
@@ -917,11 +828,61 @@ fun YouTubeCleanPlayerOverlay(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "স্ক্রিন লক করলেও বা অন্য অ্যাপে গেলেও অডিও চলবে।",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                        color = YtTextSecondary
-                                    )
+                                    // Direct audio transport controls on the Audio Mode stage
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { execJs("if (window.__ytSeekBy) window.__ytSeekBy(-10);") },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Replay10,
+                                                contentDescription = "Back 10 seconds",
+                                                tint = YtTextPrimary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = { execJs("if (window.__ytPlayPause) window.__ytPlayPause();") },
+                                            shape = CircleShape,
+                                            color = Color(0xFF22C55E),
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .testTag("yt_player_play_pause_btn")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                                    tint = Color(0xFF07090F),
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { execJs("if (window.__ytSeekBy) window.__ytSeekBy(10);") },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Forward10,
+                                                contentDescription = "Forward 10 seconds",
+                                                tint = YtTextPrimary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "${formatSeconds(currentSeconds)} / ${formatSeconds(durationSeconds)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = YtTextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1190,227 +1151,93 @@ fun YouTubeCleanPlayerOverlay(
                             }
                         }
                     }
+                    // Minimal floating corner controls in Portrait (Zero clutter over the video!)
+                    if (!isFullscreen) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .size(48.dp)
+                                .testTag("yt_player_close_btn")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Close player",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { applyFullscreen(true) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(48.dp)
+                                .testTag("yt_player_fullscreen_btn")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = "Fullscreen landscape",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        // Hairline YouTube-Red progress bar pinned along the very bottom edge of the 16:9 video
+                        if (durationSeconds > 0f) {
+                            val progressFraction = (currentSeconds / durationSeconds.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(Color.White.copy(alpha = 0.25f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progressFraction)
+                                        .height(3.dp)
+                                        .background(YtRed)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // Scrollable Portrait Control Deck + Stats + Action Chips + Comments Preview
+            // Scrollable Screenshot-Style Watch Page: Title -> Handle/Stats -> Avatar/Pill/Icons -> Comments -> Up Next Feed
             if (!isFullscreen && videoId != null) {
+                val upNextVideos = remember(relatedVideos, videoId) {
+                    relatedVideos.filter { it.videoId != videoId }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .background(YtStageBg)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Compact Control Deck
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = YtCardBg,
-                        border = BorderStroke(1.dp, YtBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val displayPos = sliderDragSeconds ?: currentSeconds
-                            val safeMax = durationSeconds.coerceAtLeast(1f)
-
-                            Slider(
-                                value = displayPos.coerceIn(0f, safeMax),
-                                onValueChange = { sliderDragSeconds = it },
-                                onValueChangeFinished = {
-                                    val target = sliderDragSeconds ?: currentSeconds
-                                    sliderDragSeconds = null
-                                    currentSeconds = target
-                                    execJs("if (window.__ytSeekTo) window.__ytSeekTo($target);")
-                                },
-                                valueRange = 0f..safeMax,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AccentCyan,
-                                    activeTrackColor = AccentCyan,
-                                    inactiveTrackColor = YtBorder
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("yt_player_seek_slider")
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = formatSeconds(displayPos),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = YtTextPrimary
-                                )
-                                Text(
-                                    text = formatSeconds(durationSeconds),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = YtTextSecondary
-                                )
-                            }
-
-                            // Transport Row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = { execJs("if (window.__ytSeekBy) window.__ytSeekBy(-10);") },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Replay10,
-                                        contentDescription = "Back 10 seconds",
-                                        tint = YtTextPrimary,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    onClick = { execJs("if (window.__ytPlayPause) window.__ytPlayPause();") },
-                                    shape = CircleShape,
-                                    color = if (isAudioOnly) Color(0xFF22C55E) else AccentCyan,
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .testTag("yt_player_play_pause_btn")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (isBuffering && isReady) {
-                                            CircularProgressIndicator(
-                                                color = YtStageBg,
-                                                strokeWidth = 2.5.dp,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                                tint = YtStageBg,
-                                                modifier = Modifier.size(30.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = { execJs("if (window.__ytSeekBy) window.__ytSeekBy(10);") },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Forward10,
-                                        contentDescription = "Forward 10 seconds",
-                                        tint = YtTextPrimary,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-                            }
-
-                            // Utility Row: Mute, Speed, Audio Toggle, Fullscreen
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        val nextMute = !isMuted
-                                        isMuted = nextMute
-                                        execJs("if (window.__ytSetMute) window.__ytSetMute($nextMute);")
-                                    },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isMuted) {
-                                            Icons.AutoMirrored.Filled.VolumeOff
-                                        } else {
-                                            Icons.AutoMirrored.Filled.VolumeUp
-                                        },
-                                        contentDescription = if (isMuted) "Unmute" else "Mute",
-                                        tint = if (isMuted) Color(0xFFFB7185) else YtTextSecondary
-                                    )
-                                }
-
-                                Box {
-                                    Surface(
-                                        onClick = { showSpeedMenu = true },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = YtStageBg,
-                                        border = BorderStroke(1.dp, YtBorder),
-                                        modifier = Modifier.height(38.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Speed,
-                                                contentDescription = "Playback speed",
-                                                tint = ElegantLavender,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = formatRate(playbackRate),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = YtTextPrimary
-                                            )
-                                        }
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showSpeedMenu,
-                                        onDismissRequest = { showSpeedMenu = false }
-                                    ) {
-                                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
-                                            DropdownMenuItem(
-                                                text = { Text(formatRate(rate)) },
-                                                onClick = {
-                                                    showSpeedMenu = false
-                                                    playbackRate = rate
-                                                    execJs("if (window.__ytSetRate) window.__ytSetRate($rate);")
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = { toggleAudioOnlyMode() },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("yt_player_audio_icon_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
-                                        contentDescription = if (isAudioOnly) "Switch to video" else "Audio mode (screen off)",
-                                        tint = if (isAudioOnly) Color(0xFF4ADE80) else YtTextSecondary
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { applyFullscreen(true) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("yt_player_fullscreen_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Fullscreen,
-                                        contentDescription = "Fullscreen landscape",
-                                        tint = YtTextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Video Title, Channel, Views, Likes, Comment Count, Description & Action Chips
                     YouTubePlayerDetailsCard(
                         title = displayTitle,
                         author = displayAuthor,
@@ -1420,9 +1247,28 @@ fun YouTubeCleanPlayerOverlay(
                         publishedText = detailsState?.publishedText.orEmpty(),
                         description = detailsState?.description.orEmpty(),
                         isAudioOnly = isAudioOnly,
+                        isPlaying = isPlaying,
+                        isMuted = isMuted,
+                        playbackRate = playbackRate,
                         qualityLabel = qualityChipLabel,
+                        onTogglePlayPause = { execJs("if (window.__ytPlayPause) window.__ytPlayPause();") },
+                        onToggleMute = {
+                            val nextMute = !isMuted
+                            isMuted = nextMute
+                            execJs("if (window.__ytSetMute) window.__ytSetMute($nextMute);")
+                        },
+                        onChangePlaybackRate = { rate ->
+                            playbackRate = rate
+                            execJs("if (window.__ytSetRate) window.__ytSetRate($rate);")
+                        },
                         onToggleAudioMode = { toggleAudioOnlyMode() },
                         onOpenQualityPicker = { showQualityDialog = true },
+                        onEnterFullscreen = { applyFullscreen(true) },
+                        onCopyLink = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("video_url", videoUrl))
+                            Toast.makeText(context, "লিংক কপি হয়েছে", Toast.LENGTH_SHORT).show()
+                        },
                         onOpenComments = {
                             showCommentsSheet = true
                             loadCommentsIfNeeded(force = false)
@@ -1432,7 +1278,7 @@ fun YouTubeCleanPlayerOverlay(
                         onOpenInBrowser = { onOpenInBrowser(videoUrl) }
                     )
 
-                    // Comments Preview Card (taps open full comments panel)
+                    // Rounded YouTube Comments Carousel Preview Card
                     YouTubeCommentsPreviewCard(
                         commentCountText = detailsState?.commentCountText.orEmpty(),
                         commentsState = commentsState,
@@ -1442,7 +1288,74 @@ fun YouTubeCleanPlayerOverlay(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    // Real Up Next / Recommended Videos Feed right below the Comments card
+                    if (upNextVideos.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        upNextVideos.forEach { related ->
+                            FeedVideoCard(
+                                item = related,
+                                onPlay = { selected -> onSelectVideo(selected) },
+                                onDownload = { selected ->
+                                    if (onDownloadRelated != null) {
+                                        onDownloadRelated(selected)
+                                    } else {
+                                        onDownloadClick(selected.watchUrl)
+                                    }
+                                },
+                                onShare = { selected ->
+                                    runCatching {
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, selected.title)
+                                            putExtra(Intent.EXTRA_TEXT, "${selected.title}\n${selected.watchUrl}")
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "ভিডিও শেয়ার করুন"))
+                                    }
+                                },
+                                onCopyLink = { selected ->
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("video_url", selected.watchUrl))
+                                    Toast.makeText(context, "লিংক কপি হয়েছে", Toast.LENGTH_SHORT).show()
+                                },
+                                onOpenInBrowser = { selected -> onOpenInBrowser(selected.watchUrl) },
+                                backgroundColor = YtStageBg,
+                                primaryTextColor = YtTextPrimary,
+                                secondaryTextColor = YtTextSecondary,
+                                dividerColor = YtBorder.copy(alpha = 0.35f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(84.dp))
+                }
+            }
+        }
+
+        // Sleek floating bottom-right circular Audio Mode button (exact screenshot silhouette)
+        if (!isFullscreen && !showCommentsSheet && videoId != null) {
+            Surface(
+                onClick = { toggleAudioOnlyMode() },
+                shape = CircleShape,
+                color = if (isAudioOnly) Color(0xFF1F3B2C) else Color(0xE61F1F1F),
+                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isAudioOnly) Color(0xFF4ADE80).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.14f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 18.dp)
+                    .size(52.dp)
+                    .testTag("yt_player_floating_audio_btn")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
+                        contentDescription = if (isAudioOnly) "Switch to video" else "Play audio with screen off",
+                        tint = if (isAudioOnly) Color(0xFF4ADE80) else Color.White,
+                        modifier = Modifier.size(23.dp)
+                    )
                 }
             }
         }

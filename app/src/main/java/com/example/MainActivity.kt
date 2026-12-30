@@ -263,6 +263,7 @@ fun MainAppContent(
     val browserLaunchToken by viewModel.browserLaunchToken.collectAsStateWithLifecycle()
     val youtubePlayerUrl by viewModel.youtubePlayerUrl.collectAsStateWithLifecycle()
     val youtubePlayerInitialItem by viewModel.youtubePlayerInitialItem.collectAsStateWithLifecycle()
+    val feedState by viewModel.feedState.collectAsStateWithLifecycle()
     val quickDownloadState by viewModel.quickDownloadState.collectAsStateWithLifecycle()
     val hasFullscreenOverlay = browserUrl != null || youtubePlayerUrl != null
 
@@ -644,9 +645,21 @@ fun MainAppContent(
         // Distraction-Free In-App YouTube IFrame Player Overlay (with Audio Mode, Quality, Stats & Comments)
         val activeYtUrl = youtubePlayerUrl
         if (activeYtUrl != null) {
+            val relatedList = (feedState as? com.example.data.remote.FeedUiState.Success)?.videos.orEmpty()
             com.example.ui.components.YouTubeCleanPlayerOverlay(
                 videoUrl = activeYtUrl,
                 initialItem = youtubePlayerInitialItem,
+                relatedVideos = relatedList,
+                onSelectVideo = { selected ->
+                    viewModel.openYouTubeCleanPlayer(selected.watchUrl, selected)
+                },
+                onDownloadRelated = { selected ->
+                    viewModel.openQuickDownloadSheet(
+                        url = selected.watchUrl,
+                        titleHint = selected.title,
+                        thumbnailHint = selected.thumbnailUrl
+                    )
+                },
                 onFetchVideoDetails = { vid -> viewModel.fetchYouTubeVideoDetails(vid) },
                 onFetchComments = { vid -> viewModel.fetchYouTubeVideoComments(vid) },
                 onClose = { viewModel.closeYouTubeCleanPlayer() },

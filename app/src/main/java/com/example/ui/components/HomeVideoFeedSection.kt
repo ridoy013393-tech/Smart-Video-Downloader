@@ -171,6 +171,10 @@ fun FeedVideoCard(
     onShare: (FeedVideoItem) -> Unit = {},
     onCopyLink: (FeedVideoItem) -> Unit = {},
     onOpenInBrowser: (FeedVideoItem) -> Unit = {},
+    backgroundColor: Color = ElegantDarkBg,
+    primaryTextColor: Color = ElegantTextPrimary,
+    secondaryTextColor: Color = ElegantTextSecondary,
+    dividerColor: Color = ElegantDarkBorder.copy(alpha = 0.35f),
     modifier: Modifier = Modifier
 ) {
     val avatarColor = remember(item.author) { getAvatarColor(item.author) }
@@ -179,7 +183,7 @@ fun FeedVideoCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(ElegantDarkBg)
+            .background(backgroundColor)
             .clickable { onPlay(item) }
             .testTag("feed_video_card_${item.videoId}")
     ) {
@@ -287,7 +291,7 @@ fun FeedVideoCard(
                         fontSize = 15.sp,
                         lineHeight = 20.sp
                     ),
-                    color = ElegantTextPrimary,
+                    color = primaryTextColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -312,7 +316,7 @@ fun FeedVideoCard(
                             fontSize = 12.5.sp,
                             lineHeight = 16.sp
                         ),
-                        color = ElegantTextSecondary,
+                        color = secondaryTextColor,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -393,7 +397,7 @@ fun FeedVideoCard(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "More options",
-                        tint = ElegantTextSecondary,
+                        tint = secondaryTextColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -465,7 +469,7 @@ fun FeedVideoCard(
 
         // Subtle hairline divider between feed videos for clean airy scrolling
         HorizontalDivider(
-            color = ElegantDarkBorder.copy(alpha = 0.35f),
+            color = dividerColor,
             thickness = 1.dp
         )
     }
