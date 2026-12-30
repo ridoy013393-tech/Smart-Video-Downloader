@@ -62,7 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SmartDownloaderApplication
     private val videoRepo = VideoInfoRepository()
-    private val feedRepo = YouTubeFeedRepository()
+    private val feedRepo = YouTubeFeedRepository(application)
     val aiRepo = AiAssistantRepository(application)
     val aiImageRepo = AiImageRepository
     private val downloadManager = app.downloadRepository
@@ -109,19 +109,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Distraction-free YouTube IFrame Player Overlay State
     private val _youtubePlayerUrl = MutableStateFlow<String?>(null)
     val youtubePlayerUrl: StateFlow<String?> = _youtubePlayerUrl.asStateFlow()
-
-    // Scrollable Home YouTube Video Feed State
-    private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
-    val selectedFeedCategory: StateFlow<FeedCategory> = _selectedFeedCategory.asStateFlow()
-
-    private val _feedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
-    val feedState: StateFlow<FeedUiState> = _feedState.asStateFlow()
-
-    private val _feedCustomQuery = MutableStateFlow<String?>(null)
-    val feedCustomQuery: StateFlow<String?> = _feedCustomQuery.asStateFlow()
-
-    private var feedLoadJob: Job? = null
-    private var hasInitializedFeed = false
 
     // Scrollable Home YouTube Video Feed State
     private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
@@ -511,6 +498,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         forceRefresh: Boolean = false
     ) {
         val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.query
+        val isCustom = !customQuery.isNullOrBlank()
         if (!forceRefresh) {
             val current = _feedState.value
             if (current is FeedUiState.Success && current.query == activeQuery && current.videos.isNotEmpty()) {
@@ -520,72 +508,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         feedLoadJob?.cancel()
         _feedState.value = FeedUiState.Loading
         feedLoadJob = viewModelScope.launch {
-            val result = feedRepo.fetchVideos(query = activeQuery, limit = 24)
-            _feedState.value = result.fold(
-                onSuccess = { videos ->
-                    if (videos.isEmpty()) {
-                        FeedUiState.Error("কোনো ভিডিও পাওয়া যায়নি। অন্য ক্যাটাগরি বা সার্চ চেষ্টা করুন।", category)
-                    } else {
-                        FeedUiState.Success(videos = videos, category = category, query = activeQuery)
-                    }
-                },
-                onFailure = { error ->
-                    FeedUiState.Error(
-                        message = error.message ?: "ভিডিও ফিড লোড করা যায়নি। ইন্টারনেট চেক করুন।",
-                        category = category
-                    )
-                }
+            val result = feedRepo.fetchVideos(
+                query = activeQuery,
+                category = category,
+                isCustomSearch = isCustom,
+                limit = 24
             )
-        }
-    }
-
-    fun ensureHomeFeedLoaded() {
-        if (!hasInitializedFeed) {
-            hasInitializedFeed = true
-            loadHomeFeed(category = _selectedFeedCategory.value, forceRefresh = true)
-        }
-    }
-
-    fun selectFeedCategory(category: FeedCategory) {
-        _feedCustomQuery.value = null
-        _selectedFeedCategory.value = category
-        loadHomeFeed(category = category, customQuery = null, forceRefresh = true)
-    }
-
-    fun searchInHomeFeed(query: String) {
-        val clean = query.trim()
-        if (clean.isBlank()) {
-            selectFeedCategory(_selectedFeedCategory.value)
-            return
-        }
-        _feedCustomQuery.value = clean
-        loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true)
-    }
-
-    fun refreshHomeFeed() {
-        loadHomeFeed(
-            category = _selectedFeedCategory.value,
-            customQuery = _feedCustomQuery.value,
-            forceRefresh = true
-        )
-    }
-
-    private fun loadHomeFeed(
-        category: FeedCategory,
-        customQuery: String? = null,
-        forceRefresh: Boolean = false
-    ) {
-        val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.query
-        if (!forceRefresh) {
-            val current = _feedState.value
-            if (current is FeedUiState.Success && current.query == activeQuery && current.videos.isNotEmpty()) {
-                return
-            }
-        }
-        feedLoadJob?.cancel()
-        _feedState.value = FeedUiState.Loading
-        feedLoadJob = viewModelScope.launch {
-            val result = feedRepo.fetchVideos(query = activeQuery, limit = 24)
             _feedState.value = result.fold(
                 onSuccess = { videos ->
                     if (videos.isEmpty()) {

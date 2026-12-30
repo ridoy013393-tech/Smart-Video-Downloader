@@ -428,20 +428,6 @@ fun HomeScreen(
             )
         }
 
-        // 1b. Category Filter Chips (YouTube / VidMate-style scrollable feed filter)
-        item {
-            FeedCategoryChipsRow(
-                selectedCategory = selectedFeedCategory,
-                customQuery = feedCustomQuery,
-                onSelectCategory = { cat ->
-                    viewModel.selectFeedCategory(cat)
-                },
-                onRefresh = {
-                    viewModel.refreshHomeFeed()
-                }
-            )
-        }
-
         // 2. Colorful Site Shortcuts Row (Screenshot-inspired, opens In-App Browser)
         item {
             Row(
@@ -777,43 +763,6 @@ fun HomeScreen(
                                     maxLines = 1
                                 )
                             }
-                        }
-                    }
-
-                    // Search directly inside the scrollable Home video feed when typing keywords
-                    AnimatedVisibility(
-                        visible = inputIntent is SmartInputIntent.OpenBrowser && inputIntent.isSearchQuery,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                viewModel.searchInHomeFeed(inputUrl)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = ElegantDeepPlum.copy(alpha = if (isDark) 0.45f else 0.85f),
-                                contentColor = ElegantLavender
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("home_search_in_feed_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Search Videos on Home",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
                     }
 

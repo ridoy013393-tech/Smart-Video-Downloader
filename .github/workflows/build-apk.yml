@@ -68,9 +68,16 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey | head -n 5
 
       - name: Prepare Environment Config
+        env:
+          YT_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
           if [ ! -f ".env" ] && [ -f ".env.example" ]; then
             cp .env.example .env
+          fi
+          if [ -n "$YT_API_KEY" ]; then
+            grep -v '^YOUTUBE_API_KEY=' .env > .env.tmp || true
+            mv .env.tmp .env
+            printf '\nYOUTUBE_API_KEY=%s\n' "$YT_API_KEY" >> .env
           fi
           chmod +x ./gradlew
 
