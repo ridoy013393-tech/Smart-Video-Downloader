@@ -269,6 +269,7 @@ fun MainAppContent(
     val browserLaunchToken by viewModel.browserLaunchToken.collectAsStateWithLifecycle()
     val youtubePlayerUrl by viewModel.youtubePlayerUrl.collectAsStateWithLifecycle()
     val youtubePlayerInitialItem by viewModel.youtubePlayerInitialItem.collectAsStateWithLifecycle()
+    val quickDownloadState by viewModel.quickDownloadState.collectAsStateWithLifecycle()
     val hasFullscreenOverlay = browserUrl != null || youtubePlayerUrl != null
 
     val screens = listOf(
@@ -692,14 +693,12 @@ fun MainAppContent(
                 onFetchComments = { vid -> viewModel.fetchYouTubeVideoComments(vid) },
                 onClose = { viewModel.closeYouTubeCleanPlayer() },
                 onDownloadClick = { urlToSave ->
-                    viewModel.closeYouTubeCleanPlayer()
-                    viewModel.closeInAppBrowser()
-                    navController.navigate(Screen.HOME.route) {
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                    viewModel.applyDetectedUrl(urlToSave)
+                    val meta = youtubePlayerInitialItem
+                    viewModel.openQuickDownloadSheet(
+                        url = urlToSave,
+                        titleHint = meta?.title.orEmpty(),
+                        thumbnailHint = meta?.thumbnailUrl.orEmpty()
+                    )
                 },
                 onOpenInBrowser = { urlToBrowse ->
                     viewModel.closeYouTubeCleanPlayer()
@@ -708,6 +707,22 @@ fun MainAppContent(
                 modifier = Modifier.zIndex(50f)
             )
         }
+
+        // Clean YouTube-Style Resolution Download Sheet (overlays player or Home seamlessly)
+        com.example.ui.components.QuickDownloadQualitySheet(
+            state = quickDownloadState,
+            useDarkStyle = activeYtUrl != null || isAppDarkTheme,
+            onSelectQuality = { metadata, option ->
+                viewModel.startQuickDownloadOption(metadata, option)
+                android.widget.Toast.makeText(
+                    context,
+                    "ডাউনলোড শুরু হয়েছে: ${option.quality}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
+            onRetry = { viewModel.retryQuickDownloadSheet() },
+            onDismiss = { viewModel.dismissQuickDownloadSheet() }
+        )
         }
     }
     }

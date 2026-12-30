@@ -203,7 +203,7 @@ internal fun YouTubePlayerDetailsCard(
                 }
             }
 
-            // Quick Action Chips (Audio Mode, Quality, Comments, Download, Share, Browser)
+            // Quick Action Chips in clean YouTube style: Share -> Comments -> Download -> Audio -> Quality -> Browser
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -211,6 +211,30 @@ internal fun YouTubePlayerDetailsCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                PlayerActionChip(
+                    icon = Icons.Filled.Share,
+                    label = "Share",
+                    highlighted = false,
+                    highlightColor = AccentCyan,
+                    tag = "yt_player_share_btn",
+                    onClick = onShare
+                )
+                PlayerActionChip(
+                    icon = Icons.AutoMirrored.Filled.Comment,
+                    label = if (commentCountText.isNotBlank()) "Comments ($commentCountText)" else "Comments",
+                    highlighted = false,
+                    highlightColor = ElegantLavender,
+                    tag = "yt_player_comments_btn",
+                    onClick = onOpenComments
+                )
+                PlayerActionChip(
+                    icon = Icons.Filled.Download,
+                    label = "Download",
+                    highlighted = true,
+                    highlightColor = ElegantLavender,
+                    tag = "yt_player_save_chip_btn",
+                    onClick = onDownload
+                )
                 PlayerActionChip(
                     icon = if (isAudioOnly) Icons.Filled.Videocam else Icons.Filled.Headphones,
                     label = if (isAudioOnly) "Video" else "Audio",
@@ -226,30 +250,6 @@ internal fun YouTubePlayerDetailsCard(
                     highlightColor = AccentCyan,
                     tag = "yt_player_quality_btn",
                     onClick = onOpenQualityPicker
-                )
-                PlayerActionChip(
-                    icon = Icons.AutoMirrored.Filled.Comment,
-                    label = if (commentCountText.isNotBlank()) "Comments ($commentCountText)" else "Comments",
-                    highlighted = false,
-                    highlightColor = ElegantLavender,
-                    tag = "yt_player_comments_btn",
-                    onClick = onOpenComments
-                )
-                PlayerActionChip(
-                    icon = Icons.Filled.Download,
-                    label = "Save",
-                    highlighted = false,
-                    highlightColor = ElegantLavender,
-                    tag = "yt_player_save_chip_btn",
-                    onClick = onDownload
-                )
-                PlayerActionChip(
-                    icon = Icons.Filled.Share,
-                    label = "Share",
-                    highlighted = false,
-                    highlightColor = AccentCyan,
-                    tag = "yt_player_share_btn",
-                    onClick = onShare
                 )
                 PlayerActionChip(
                     icon = Icons.Filled.OpenInBrowser,

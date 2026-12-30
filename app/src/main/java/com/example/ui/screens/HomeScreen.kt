@@ -1240,10 +1240,11 @@ fun HomeScreen(
                             viewModel.openYouTubeCleanPlayer(selected.watchUrl, selected)
                         },
                         onDownload = { selected ->
-                            viewModel.applyDetectedUrl(selected.watchUrl)
-                            uiScope.launch {
-                                listState.animateScrollToItem(0)
-                            }
+                            viewModel.openQuickDownloadSheet(
+                                url = selected.watchUrl,
+                                titleHint = selected.title,
+                                thumbnailHint = selected.thumbnailUrl
+                            )
                         }
                     )
                 }

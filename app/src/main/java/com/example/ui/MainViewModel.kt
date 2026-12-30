@@ -33,6 +33,7 @@ import com.example.data.remote.VideoDetails
 import com.example.data.remote.VideoInfoRepository
 import com.example.data.remote.YouTubeFeedRepository
 import com.example.ui.components.AiChatMessage
+import com.example.ui.components.QuickDownloadUiState
 import com.example.util.ClipboardHelper
 import com.example.util.NetworkConnectionType
 import com.example.util.NetworkHelper
@@ -115,6 +116,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _youtubePlayerInitialItem = MutableStateFlow<FeedVideoItem?>(null)
     val youtubePlayerInitialItem: StateFlow<FeedVideoItem?> = _youtubePlayerInitialItem.asStateFlow()
+
+    // Clean YouTube-style Quick Resolution Download Sheet State (works over player & Home)
+    private val _quickDownloadState = MutableStateFlow<QuickDownloadUiState>(QuickDownloadUiState.Hidden)
+    val quickDownloadState: StateFlow<QuickDownloadUiState> = _quickDownloadState.asStateFlow()
+    private var quickDownloadJob: Job? = null
 
     // Scrollable Home YouTube Video Feed State
     private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
@@ -475,6 +481,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun fetchYouTubeVideoComments(videoId: String): Result<List<VideoComment>> {
         return feedRepo.fetchVideoComments(videoId)
+    }
+
+    fun openQuickDownloadSheet(
+        url: String,
+        titleHint: String = "",
+        thumbnailHint: String = ""
+    ) {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return
+        quickDownloadJob?.cancel()
+        if (!NetworkHelper.isNetworkAvailable(app)) {
+            _quickDownloadState.value = QuickDownloadUiState.Error(
+                url = trimmed,
+                titleHint = titleHint,
+                thumbnailHint = thumbnailHint,
+                message = "ইন্টারনেট সংযোগ পরীক্ষা করুন।"
+            )
+            return
+        }
+        _quickDownloadState.value = QuickDownloadUiState.Loading(
+            url = trimmed,
+            titleHint = titleHint,
+            thumbnailHint = thumbnailHint
+        )
+        quickDownloadJob = viewModelScope.launch {
+            when (val result = videoRepo.analyzeVideoUrl(url = trimmed)) {
+                is VideoAnalysisResult.Success -> {
+                    val enriched = result.metadata.let { meta ->
+                        meta.copy(
+                            title = meta.title.ifBlank { titleHint.ifBlank { "YouTube Video" } },
+                            thumbnailUrl = meta.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                ?: thumbnailHint.takeIf { it.isNotBlank() }
+                        )
+                    }
+                    _quickDownloadState.value = QuickDownloadUiState.Ready(enriched)
+                }
+                is VideoAnalysisResult.Error -> {
+                    _quickDownloadState.value = QuickDownloadUiState.Error(
+                        url = trimmed,
+                        titleHint = titleHint,
+                        thumbnailHint = thumbnailHint,
+                        message = result.userFriendlyMessage
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryQuickDownloadSheet() {
+        val current = _quickDownloadState.value
+        if (current is QuickDownloadUiState.Error) {
+            openQuickDownloadSheet(
+                url = current.url,
+                titleHint = current.titleHint,
+                thumbnailHint = current.thumbnailHint
+            )
+        }
+    }
+
+    fun dismissQuickDownloadSheet() {
+        quickDownloadJob?.cancel()
+        _quickDownloadState.value = QuickDownloadUiState.Hidden
+    }
+
+    fun startQuickDownloadOption(video: VideoMetadata, option: MediaQualityOption) {
+        _quickDownloadState.value = QuickDownloadUiState.Hidden
+        startDownload(video, option)
     }
 
     fun ensureHomeFeedLoaded() {
