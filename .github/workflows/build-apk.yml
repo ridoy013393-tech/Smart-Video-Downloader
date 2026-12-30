@@ -80,8 +80,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.4.9")
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "14")
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.5.0")
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "15")
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -108,10 +108,10 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Browser & extractor now strictly detect ONLY the single video currently playing (no multi-file clutter, ads, previews, or unrelated page clips)
-            - Fixed SPA video switching (?v=1 to ?v=2), direct MP4 in-browser playback, stale background request leaks, and Referer/Cookie preservation for protected CDNs
-            - Improved HLS AES-128 key validation, cancellation responsiveness, and MPEG-TS to MP4 remux timestamp stability
-            - Prevented image entries from appearing as fake videos in API results
+            - Redesigned clean, ad-free Home screen with top rounded search/URL bar, colorful site shortcuts (YouTube, Facebook, TikTok, Instagram, Sites), and compact recent downloads
+            - Full live Light Mode, Dark Mode, and System Default theme support — switch instantly from Settings or the quick Sun/Moon toggle on Home
+            - Sleek floating rounded pill bottom navigation bar with active download badge
+            - All download engine features and strict single-playing-video browser detection preserved
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

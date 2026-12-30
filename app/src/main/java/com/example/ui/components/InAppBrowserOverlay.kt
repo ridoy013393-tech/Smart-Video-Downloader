@@ -2,11 +2,14 @@ package com.example.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Message
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -58,6 +61,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
@@ -87,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -457,6 +462,45 @@ private class BrowserPageState {
     @Volatile var generation: Long = 0L
 }
 
+private const val BROWSER_LOG_TAG = "InAppBrowser"
+
+private fun destroyWebViewSafely(webView: WebView?, rendererAlreadyGone: Boolean = false) {
+    if (webView == null) return
+    try {
+        if (!rendererAlreadyGone) {
+            webView.stopLoading()
+        }
+    } catch (_: Exception) {
+    }
+    try {
+        webView.removeJavascriptInterface("SvdBridge")
+    } catch (_: Exception) {
+    }
+    try {
+        webView.setDownloadListener(null)
+        webView.webChromeClient = null
+        webView.webViewClient = object : WebViewClient() {}
+    } catch (_: Exception) {
+    }
+    if (!rendererAlreadyGone) {
+        try {
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
+            webView.onPause()
+        } catch (_: Exception) {
+        }
+    }
+    try {
+        (webView.parent as? ViewGroup)?.removeView(webView)
+    } catch (_: Exception) {
+    }
+    try {
+        webView.removeAllViews()
+        webView.destroy()
+    } catch (_: Exception) {
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -508,6 +552,11 @@ fun InAppBrowserOverlay(
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    var webViewInstanceKey by remember { mutableIntStateOf(0) }
+    var useSoftwareLayer by remember { mutableStateOf(false) }
+    var lastRendererCrashAtMs by remember { mutableStateOf(0L) }
+    var isDisposed by remember { mutableStateOf(false) }
+    var lastHandledLaunchToken by remember { mutableStateOf(launchToken) }
 
     val isCurrentPageDownloadable = remember(currentUrl) {
         SmartInputRouter.isDownloadableVideoPage(currentUrl)
@@ -607,7 +656,12 @@ fun InAppBrowserOverlay(
         clearPageDetections()
         currentUrl = safeUrl
         addressText = safeUrl
-        webViewRef.value?.loadUrl(safeUrl)
+        webViewRef.value?.let { wv ->
+            try {
+                if (!isDisposed) wv.loadUrl(safeUrl)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun triggerAnalyzeVideoInSheet(targetUrl: String) {
@@ -622,7 +676,12 @@ fun InAppBrowserOverlay(
 
     fun openSmartVideoDownloadSheet() {
         // Refresh the currently playing video right now before analyzing
-        webViewRef.value?.evaluateJavascript("if (window.__svdReportNow) window.__svdReportNow();", null)
+        try {
+            if (!isDisposed) {
+                webViewRef.value?.evaluateJavascript("if (window.__svdReportNow) window.__svdReportNow();", null)
+            }
+        } catch (_: Exception) {
+        }
 
         val exactTarget: String = (if (isKnownPlatform) primaryPageVideoUrl else null)
             ?.takeIf { it.isNotBlank() }
@@ -687,16 +746,24 @@ fun InAppBrowserOverlay(
     }
 
     LaunchedEffect(launchToken) {
-        loadInBrowser(initialUrl)
+        // Avoid double-loading the initial URL on first composition (factory loads currentUrl once)
+        if (launchToken != lastHandledLaunchToken) {
+            lastHandledLaunchToken = launchToken
+            loadInBrowser(initialUrl)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (isDisposed) return@LifecycleEventObserver
             val wv = webViewRef.value ?: return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> wv.onPause()
-                Lifecycle.Event.ON_RESUME -> wv.onResume()
-                else -> Unit
+            try {
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                    Lifecycle.Event.ON_RESUME -> wv.onResume()
+                    else -> Unit
+                }
+            } catch (_: Exception) {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -705,19 +772,16 @@ fun InAppBrowserOverlay(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed = true
             try {
                 fullscreenCallback?.onCustomViewHidden()
             } catch (_: Exception) {
             }
             fullscreenView = null
             fullscreenCallback = null
-            webViewRef.value?.apply {
-                stopLoading()
-                removeJavascriptInterface("SvdBridge")
-                (parent as? ViewGroup)?.removeView(this)
-                destroy()
-            }
+            val existingWebView = webViewRef.value
             webViewRef.value = null
+            destroyWebViewSafely(existingWebView, rendererAlreadyGone = false)
         }
     }
 
@@ -933,230 +997,330 @@ fun InAppBrowserOverlay(
 
             // Main WebView Container + Video-Only Floating Download Pill
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            setBackgroundColor(android.graphics.Color.parseColor("#0B1221"))
-
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                databaseEnabled = true
-                                allowFileAccess = false
-                                allowContentAccess = false
-                                mediaPlaybackRequiresUserGesture = false
-                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                useWideViewPort = true
-                                loadWithOverviewMode = true
-                                setSupportZoom(true)
-                                builtInZoomControls = true
-                                displayZoomControls = false
-                                setSupportMultipleWindows(true)
-                                javaScriptCanOpenWindowsAutomatically = true
-                                userAgentString = MOBILE_CHROME_UA
-                                cacheMode = WebSettings.LOAD_DEFAULT
-                            }
-
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-
-                            // Video-only DownloadListener
-                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                                post { handleVideoOnlyDownloadListener(url, contentDisposition, mimeType) }
-                            }
-
-                            addJavascriptInterface(
-                                object {
-                                    @JavascriptInterface
-                                    fun onUrlChanged(url: String) {
-                                        if (SmartInputRouter.isSafeWebUrl(url)) post { updateUrlState(url) }
+                key(webViewInstanceKey) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setBackgroundColor(
+                                    android.graphics.Color.parseColor(
+                                        if (com.example.ui.theme.isAppDarkTheme) "#0B1221" else "#FFFFFF"
+                                    )
+                                )
+                                // Fallback to software layer only after a renderer crash (e.g. emulator missing GPU rendernode)
+                                if (useSoftwareLayer) {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    try {
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                                    } catch (_: Exception) {
                                     }
+                                }
 
-                                    @JavascriptInterface
-                                    fun onDetectedVideoPage(videoPageUrl: String) {
-                                        if (SmartInputRouter.isSafeWebUrl(videoPageUrl) &&
-                                            SmartInputRouter.isDownloadableVideoPage(videoPageUrl)
-                                        ) {
-                                            post { domDetectedVideoUrl = videoPageUrl }
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    databaseEnabled = true
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    mediaPlaybackRequiresUserGesture = false
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
+                                    setSupportZoom(true)
+                                    builtInZoomControls = true
+                                    displayZoomControls = false
+                                    setSupportMultipleWindows(true)
+                                    javaScriptCanOpenWindowsAutomatically = true
+                                    userAgentString = MOBILE_CHROME_UA
+                                    cacheMode = WebSettings.LOAD_DEFAULT
+                                }
+
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                                // Video-only DownloadListener
+                                setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                    if (!isDisposed) {
+                                        post {
+                                            if (!isDisposed) {
+                                                handleVideoOnlyDownloadListener(url, contentDisposition, mimeType)
+                                            }
                                         }
                                     }
+                                }
 
-                                    @JavascriptInterface
-                                    fun onActivePlayingVideo(videoUrl: String, isDirectSrc: Boolean, isPlaying: Boolean) {
-                                        if (SmartInputRouter.isSniffableMediaStream(videoUrl)) {
-                                            val gen = pageState.generation
-                                            post {
-                                                if (gen != pageState.generation) return@post
-                                                activeIsPlaying = isPlaying
-                                                if (isDirectSrc) {
-                                                    activeDirectVideoUrl = videoUrl
-                                                } else {
-                                                    activeDirectVideoUrl = null
-                                                    recordSniffedCandidate(videoUrl, fromActiveJs = true)
+                                addJavascriptInterface(
+                                    object {
+                                        @JavascriptInterface
+                                        fun onUrlChanged(url: String) {
+                                            if (!isDisposed && SmartInputRouter.isSafeWebUrl(url)) {
+                                                post { if (!isDisposed) updateUrlState(url) }
+                                            }
+                                        }
+
+                                        @JavascriptInterface
+                                        fun onDetectedVideoPage(videoPageUrl: String) {
+                                            if (!isDisposed &&
+                                                SmartInputRouter.isSafeWebUrl(videoPageUrl) &&
+                                                SmartInputRouter.isDownloadableVideoPage(videoPageUrl)
+                                            ) {
+                                                post { if (!isDisposed) domDetectedVideoUrl = videoPageUrl }
+                                            }
+                                        }
+
+                                        @JavascriptInterface
+                                        fun onActivePlayingVideo(videoUrl: String, isDirectSrc: Boolean, isPlaying: Boolean) {
+                                            if (!isDisposed && SmartInputRouter.isSniffableMediaStream(videoUrl)) {
+                                                val gen = pageState.generation
+                                                post {
+                                                    if (isDisposed || gen != pageState.generation) return@post
+                                                    activeIsPlaying = isPlaying
+                                                    if (isDirectSrc) {
+                                                        activeDirectVideoUrl = videoUrl
+                                                    } else {
+                                                        activeDirectVideoUrl = null
+                                                        recordSniffedCandidate(videoUrl, fromActiveJs = true)
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    @JavascriptInterface
-                                    fun onActiveIframe(iframeUrl: String) {
-                                        if (SmartInputRouter.isSafeWebUrl(iframeUrl)) {
-                                            val gen = pageState.generation
-                                            post {
-                                                if (gen != pageState.generation) return@post
-                                                activeIframeUrl = iframeUrl
+                                        @JavascriptInterface
+                                        fun onActiveIframe(iframeUrl: String) {
+                                            if (!isDisposed && SmartInputRouter.isSafeWebUrl(iframeUrl)) {
+                                                val gen = pageState.generation
+                                                post {
+                                                    if (isDisposed || gen != pageState.generation) return@post
+                                                    activeIframeUrl = iframeUrl
+                                                }
                                             }
                                         }
-                                    }
 
-                                    @JavascriptInterface
-                                    fun onHasVideoElement(hasVideo: Boolean) {
-                                        val gen = pageState.generation
-                                        post {
-                                            if (gen != pageState.generation) return@post
-                                            hasVisibleVideoOnPage = hasVideo
+                                        @JavascriptInterface
+                                        fun onHasVideoElement(hasVideo: Boolean) {
+                                            if (!isDisposed) {
+                                                val gen = pageState.generation
+                                                post {
+                                                    if (isDisposed || gen != pageState.generation) return@post
+                                                    hasVisibleVideoOnPage = hasVideo
+                                                }
+                                            }
                                         }
+                                    },
+                                    "SvdBridge"
+                                )
+
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        val url = request?.url?.toString() ?: return false
+                                        // Let WebView navigate/play HTTP(S) URLs normally (including direct .mp4 playback);
+                                        // attachment downloads go through setDownloadListener.
+                                        return !SmartInputRouter.isSafeWebUrl(url)
                                     }
-                                },
-                                "SvdBridge"
-                            )
 
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val url = request?.url?.toString() ?: return false
-                                    // Let WebView navigate/play HTTP(S) URLs normally (including direct .mp4 playback);
-                                    // attachment downloads go through setDownloadListener.
-                                    return !SmartInputRouter.isSafeWebUrl(url)
-                                }
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        if (isDisposed) return
+                                        isLoading = true
+                                        loadErrorMessage = null
+                                        url?.let { updateUrlState(it) }
+                                        canGoBack = view?.canGoBack() == true
+                                        canGoForward = view?.canGoForward() == true
+                                    }
 
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    isLoading = true
-                                    loadErrorMessage = null
-                                    url?.let { updateUrlState(it) }
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
-                                }
+                                    override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                        super.doUpdateVisitedHistory(view, url, isReload)
+                                        if (isDisposed) return
+                                        url?.let { updateUrlState(it) }
+                                        canGoBack = view?.canGoBack() == true
+                                        canGoForward = view?.canGoForward() == true
+                                    }
 
-                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                    super.doUpdateVisitedHistory(view, url, isReload)
-                                    url?.let { updateUrlState(it) }
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    isLoading = false
-                                    pageProgress = 100
-                                    url?.let { updateUrlState(it) }
-                                    pageTitle = view?.title.orEmpty()
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
-                                    view?.evaluateJavascript(UNIVERSAL_VIDEO_WATCHER_JS, null)
-                                }
-
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?
-                                ) {
-                                    super.onReceivedError(view, request, error)
-                                    if (request?.isForMainFrame == true) {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (isDisposed) return
                                         isLoading = false
-                                        loadErrorMessage = error?.description?.toString()
-                                            ?: "পেজটি লোড করা যায়নি। ইন্টারনেট সংযোগ চেক করুন।"
+                                        pageProgress = 100
+                                        url?.let { updateUrlState(it) }
+                                        pageTitle = view?.title.orEmpty()
+                                        canGoBack = view?.canGoBack() == true
+                                        canGoForward = view?.canGoForward() == true
+                                        try {
+                                            view?.evaluateJavascript(UNIVERSAL_VIDEO_WATCHER_JS, null)
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        super.onReceivedError(view, request, error)
+                                        if (!isDisposed && request?.isForMainFrame == true) {
+                                            isLoading = false
+                                            loadErrorMessage = error?.description?.toString()
+                                                ?: "পেজটি লোড করা যায়নি। ইন্টারনেট সংযোগ চেক করুন।"
+                                        }
+                                    }
+
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): android.webkit.WebResourceResponse? {
+                                        val url = request?.url?.toString()
+                                        if (!isDisposed && url != null && SmartInputRouter.isSniffableMediaStream(url)) {
+                                            val gen = pageState.generation
+                                            view?.post {
+                                                if (!isDisposed && gen == pageState.generation) {
+                                                    recordSniffedCandidate(url, fromActiveJs = false)
+                                                }
+                                            }
+                                        }
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?
+                                    ): Boolean {
+                                        val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            detail?.didCrash() == true
+                                        } else {
+                                            false
+                                        }
+                                        Log.w(BROWSER_LOG_TAG, "WebView renderer gone (didCrash=$didCrash). Recovering safely.")
+                                        if (view != null && view == webViewRef.value) {
+                                            webViewRef.value = null
+                                            destroyWebViewSafely(view, rendererAlreadyGone = true)
+                                        } else {
+                                            destroyWebViewSafely(view, rendererAlreadyGone = true)
+                                        }
+                                        if (!isDisposed) {
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastRendererCrashAtMs > 12_000L) {
+                                                // Auto-recover seamlessly once using software rendering fallback
+                                                lastRendererCrashAtMs = now
+                                                useSoftwareLayer = true
+                                                loadErrorMessage = null
+                                                isLoading = true
+                                                webViewInstanceKey += 1
+                                            } else {
+                                                // Avoid crash loop if renderer repeatedly dies
+                                                isLoading = false
+                                                loadErrorMessage = "ব্রাউজারটি সাময়িকভাবে বন্ধ হয়ে গিয়েছিল। আবার চেষ্টা করুন।"
+                                            }
+                                        }
+                                        // Return true so Chromium does NOT terminate the host app process
+                                        return true
                                     }
                                 }
 
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): android.webkit.WebResourceResponse? {
-                                    val url = request?.url?.toString()
-                                    if (url != null && SmartInputRouter.isSniffableMediaStream(url)) {
-                                        val gen = pageState.generation
-                                        view?.post {
-                                            if (gen == pageState.generation) {
-                                                recordSniffedCandidate(url, fromActiveJs = false)
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        super.onProgressChanged(view, newProgress)
+                                        if (isDisposed) return
+                                        pageProgress = newProgress
+                                        isLoading = newProgress < 100
+                                    }
+
+                                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                                        super.onReceivedTitle(view, title)
+                                        if (!isDisposed && !title.isNullOrBlank()) pageTitle = title
+                                    }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        val mainWebView = view ?: return false
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val tempWebView = WebView(mainWebView.context).apply {
+                                            settings.javaScriptEnabled = false
+                                            settings.loadsImagesAutomatically = false
+                                            settings.blockNetworkImage = true
+                                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                                        }
+                                        var tempCleanedUp = false
+                                        fun cleanupTemp(v: WebView?, rendererGone: Boolean = false) {
+                                            if (tempCleanedUp) return
+                                            tempCleanedUp = true
+                                            mainWebView.post {
+                                                destroyWebViewSafely(v ?: tempWebView, rendererAlreadyGone = rendererGone)
                                             }
                                         }
+                                        tempWebView.webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                v: WebView?,
+                                                req: WebResourceRequest?
+                                            ): Boolean {
+                                                val target = req?.url?.toString()
+                                                if (!isDisposed && target != null && SmartInputRouter.isSafeWebUrl(target)) {
+                                                    mainWebView.post {
+                                                        if (!isDisposed) mainWebView.loadUrl(target)
+                                                    }
+                                                }
+                                                cleanupTemp(v)
+                                                return true
+                                            }
+
+                                            override fun onPageStarted(v: WebView?, u: String?, f: Bitmap?) {
+                                                if (!isDisposed && u != null && SmartInputRouter.isSafeWebUrl(u)) {
+                                                    mainWebView.post {
+                                                        if (!isDisposed) mainWebView.loadUrl(u)
+                                                    }
+                                                }
+                                                cleanupTemp(v)
+                                            }
+
+                                            override fun onRenderProcessGone(
+                                                v: WebView?,
+                                                detail: RenderProcessGoneDetail?
+                                            ): Boolean {
+                                                Log.w(BROWSER_LOG_TAG, "Popup WebView renderer gone; cleaning up safely.")
+                                                cleanupTemp(v, rendererGone = true)
+                                                return true
+                                            }
+                                        }
+                                        // Safety timeout so abandoned popup windows never leak a renderer process
+                                        mainWebView.postDelayed({ cleanupTemp(tempWebView) }, 5_000L)
+                                        transport.webView = tempWebView
+                                        resultMsg.sendToTarget()
+                                        return true
                                     }
-                                    return super.shouldInterceptRequest(view, request)
+
+                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                        if (isDisposed || view == null) return
+                                        fullscreenView = view
+                                        fullscreenCallback = callback
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        fullscreenView = null
+                                        fullscreenCallback = null
+                                    }
+                                }
+
+                                webViewRef.value = this
+                                try {
+                                    loadUrl(currentUrl)
+                                } catch (_: Exception) {
                                 }
                             }
-
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    super.onProgressChanged(view, newProgress)
-                                    pageProgress = newProgress
-                                    isLoading = newProgress < 100
-                                }
-
-                                override fun onReceivedTitle(view: WebView?, title: String?) {
-                                    super.onReceivedTitle(view, title)
-                                    if (!title.isNullOrBlank()) pageTitle = title
-                                }
-
-                                override fun onCreateWindow(
-                                    view: WebView?,
-                                    isDialog: Boolean,
-                                    isUserGesture: Boolean,
-                                    resultMsg: Message?
-                                ): Boolean {
-                                    val mainWebView = view ?: return false
-                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                                    val tempWebView = WebView(mainWebView.context)
-                                    tempWebView.webViewClient = object : WebViewClient() {
-                                        override fun shouldOverrideUrlLoading(
-                                            v: WebView?,
-                                            req: WebResourceRequest?
-                                        ): Boolean {
-                                            val target = req?.url?.toString()
-                                            if (target != null && SmartInputRouter.isSafeWebUrl(target)) {
-                                                mainWebView.post { mainWebView.loadUrl(target) }
-                                            }
-                                            v?.destroy()
-                                            return true
-                                        }
-
-                                        override fun onPageStarted(v: WebView?, u: String?, f: Bitmap?) {
-                                            if (u != null && SmartInputRouter.isSafeWebUrl(u)) {
-                                                mainWebView.post { mainWebView.loadUrl(u) }
-                                            }
-                                            v?.destroy()
-                                        }
-                                    }
-                                    transport.webView = tempWebView
-                                    resultMsg.sendToTarget()
-                                    return true
-                                }
-
-                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                    if (view == null) return
-                                    fullscreenView = view
-                                    fullscreenCallback = callback
-                                }
-
-                                override fun onHideCustomView() {
-                                    fullscreenView = null
-                                    fullscreenCallback = null
-                                }
-                            }
-
-                            webViewRef.value = this
-                            loadUrl(currentUrl)
                         }
-                    }
-                )
+                    )
+                }
 
                 // Error Screen
                 if (!loadErrorMessage.isNullOrBlank()) {
@@ -1183,7 +1347,13 @@ fun InAppBrowserOverlay(
                             Button(
                                 onClick = {
                                     loadErrorMessage = null
-                                    webViewRef.value?.reload()
+                                    val wv = webViewRef.value
+                                    if (wv == null) {
+                                        isLoading = true
+                                        webViewInstanceKey += 1
+                                    } else {
+                                        wv.reload()
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = ElegantDarkBg),
                                 shape = RoundedCornerShape(12.dp),
@@ -1197,14 +1367,58 @@ fun InAppBrowserOverlay(
                     }
                 }
 
-                // Floating Video-Only Download Pill
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = loadErrorMessage.isNullOrBlank(),
-                    enter = fadeIn() + scaleIn(),
-                    exit = fadeOut() + scaleOut(),
+                // Floating Action Stack (Clean YouTube Player chip + Video-Only Download Pill)
+                val currentYtVideoId = remember(currentUrl) {
+                    SmartInputRouter.extractYouTubeVideoId(currentUrl)
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 14.dp)
                 ) {
-                    val activeScale = if (hasDownloadableVideo) pulseScale else 1f
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = loadErrorMessage.isNullOrBlank() && currentYtVideoId != null,
+                        enter = fadeIn() + scaleIn(),
+                        exit = fadeOut() + scaleOut()
+                    ) {
+                        Surface(
+                            onClick = { viewModel.openYouTubeCleanPlayer(currentUrl) },
+                            shape = RoundedCornerShape(24.dp),
+                            shadowElevation = 8.dp,
+                            color = ElegantDarkSurface,
+                            border = BorderStroke(1.2.dp, AccentCyan.copy(alpha = 0.8f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("browser_clean_yt_player_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Open clean YouTube player",
+                                    tint = AccentCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Clean Player",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ElegantTextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = loadErrorMessage.isNullOrBlank(),
+                        enter = fadeIn() + scaleIn(),
+                        exit = fadeOut() + scaleOut()
+                    ) {
+                        val activeScale = if (hasDownloadableVideo) pulseScale else 1f
                     Surface(
                         onClick = { openSmartVideoDownloadSheet() },
                         shape = RoundedCornerShape(28.dp),
@@ -1255,6 +1469,7 @@ fun InAppBrowserOverlay(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }

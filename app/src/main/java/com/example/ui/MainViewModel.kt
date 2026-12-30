@@ -23,9 +23,12 @@ import com.example.data.remote.AiAssistantRepository
 import com.example.data.remote.AiImageRepository
 import com.example.data.remote.AiResult
 import com.example.data.remote.AiVideoSummary
+import com.example.data.remote.FeedCategory
+import com.example.data.remote.FeedUiState
 import com.example.data.remote.UpdateRepository
 import com.example.data.remote.VideoAnalysisResult
 import com.example.data.remote.VideoInfoRepository
+import com.example.data.remote.YouTubeFeedRepository
 import com.example.ui.components.AiChatMessage
 import com.example.util.ClipboardHelper
 import com.example.util.NetworkConnectionType
@@ -34,6 +37,7 @@ import com.example.util.NetworkStateInfo
 import com.example.util.SmartInputIntent
 import com.example.util.SmartInputRouter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -58,6 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SmartDownloaderApplication
     private val videoRepo = VideoInfoRepository()
+    private val feedRepo = YouTubeFeedRepository()
     val aiRepo = AiAssistantRepository(application)
     val aiImageRepo = AiImageRepository
     private val downloadManager = app.downloadRepository
@@ -100,6 +105,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _browserLaunchToken = MutableStateFlow(0L)
     val browserLaunchToken: StateFlow<Long> = _browserLaunchToken.asStateFlow()
+
+    // Distraction-free YouTube IFrame Player Overlay State
+    private val _youtubePlayerUrl = MutableStateFlow<String?>(null)
+    val youtubePlayerUrl: StateFlow<String?> = _youtubePlayerUrl.asStateFlow()
+
+    // Scrollable Home YouTube Video Feed State
+    private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
+    val selectedFeedCategory: StateFlow<FeedCategory> = _selectedFeedCategory.asStateFlow()
+
+    private val _feedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
+    val feedState: StateFlow<FeedUiState> = _feedState.asStateFlow()
+
+    private val _feedCustomQuery = MutableStateFlow<String?>(null)
+    val feedCustomQuery: StateFlow<String?> = _feedCustomQuery.asStateFlow()
+
+    private var feedLoadJob: Job? = null
+    private var hasInitializedFeed = false
+
+    // Scrollable Home YouTube Video Feed State
+    private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
+    val selectedFeedCategory: StateFlow<FeedCategory> = _selectedFeedCategory.asStateFlow()
+
+    private val _feedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
+    val feedState: StateFlow<FeedUiState> = _feedState.asStateFlow()
+
+    private val _feedCustomQuery = MutableStateFlow<String?>(null)
+    val feedCustomQuery: StateFlow<String?> = _feedCustomQuery.asStateFlow()
+
+    private var feedLoadJob: Job? = null
+    private var hasInitializedFeed = false
 
     // Network Connectivity State
     val isOnline: StateFlow<Boolean> = NetworkHelper.observeNetworkState(application)
@@ -424,6 +459,149 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeInAppBrowser() {
         _browserUrl.value = null
+    }
+
+    fun openYouTubeCleanPlayer(url: String) {
+        val normalized = SmartInputRouter.ensureHttpScheme(url)
+        if (SmartInputRouter.extractYouTubeVideoId(normalized) != null) {
+            _youtubePlayerUrl.value = normalized
+        } else {
+            openInAppBrowser(normalized)
+        }
+    }
+
+    fun closeYouTubeCleanPlayer() {
+        _youtubePlayerUrl.value = null
+    }
+
+    fun ensureHomeFeedLoaded() {
+        if (!hasInitializedFeed) {
+            hasInitializedFeed = true
+            loadHomeFeed(category = _selectedFeedCategory.value, forceRefresh = true)
+        }
+    }
+
+    fun selectFeedCategory(category: FeedCategory) {
+        _feedCustomQuery.value = null
+        _selectedFeedCategory.value = category
+        loadHomeFeed(category = category, customQuery = null, forceRefresh = true)
+    }
+
+    fun searchInHomeFeed(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            selectFeedCategory(_selectedFeedCategory.value)
+            return
+        }
+        _feedCustomQuery.value = clean
+        loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true)
+    }
+
+    fun refreshHomeFeed() {
+        loadHomeFeed(
+            category = _selectedFeedCategory.value,
+            customQuery = _feedCustomQuery.value,
+            forceRefresh = true
+        )
+    }
+
+    private fun loadHomeFeed(
+        category: FeedCategory,
+        customQuery: String? = null,
+        forceRefresh: Boolean = false
+    ) {
+        val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.query
+        if (!forceRefresh) {
+            val current = _feedState.value
+            if (current is FeedUiState.Success && current.query == activeQuery && current.videos.isNotEmpty()) {
+                return
+            }
+        }
+        feedLoadJob?.cancel()
+        _feedState.value = FeedUiState.Loading
+        feedLoadJob = viewModelScope.launch {
+            val result = feedRepo.fetchVideos(query = activeQuery, limit = 24)
+            _feedState.value = result.fold(
+                onSuccess = { videos ->
+                    if (videos.isEmpty()) {
+                        FeedUiState.Error("কোনো ভিডিও পাওয়া যায়নি। অন্য ক্যাটাগরি বা সার্চ চেষ্টা করুন।", category)
+                    } else {
+                        FeedUiState.Success(videos = videos, category = category, query = activeQuery)
+                    }
+                },
+                onFailure = { error ->
+                    FeedUiState.Error(
+                        message = error.message ?: "ভিডিও ফিড লোড করা যায়নি। ইন্টারনেট চেক করুন।",
+                        category = category
+                    )
+                }
+            )
+        }
+    }
+
+    fun ensureHomeFeedLoaded() {
+        if (!hasInitializedFeed) {
+            hasInitializedFeed = true
+            loadHomeFeed(category = _selectedFeedCategory.value, forceRefresh = true)
+        }
+    }
+
+    fun selectFeedCategory(category: FeedCategory) {
+        _feedCustomQuery.value = null
+        _selectedFeedCategory.value = category
+        loadHomeFeed(category = category, customQuery = null, forceRefresh = true)
+    }
+
+    fun searchInHomeFeed(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            selectFeedCategory(_selectedFeedCategory.value)
+            return
+        }
+        _feedCustomQuery.value = clean
+        loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true)
+    }
+
+    fun refreshHomeFeed() {
+        loadHomeFeed(
+            category = _selectedFeedCategory.value,
+            customQuery = _feedCustomQuery.value,
+            forceRefresh = true
+        )
+    }
+
+    private fun loadHomeFeed(
+        category: FeedCategory,
+        customQuery: String? = null,
+        forceRefresh: Boolean = false
+    ) {
+        val activeQuery = customQuery?.trim()?.takeIf { it.isNotBlank() } ?: category.query
+        if (!forceRefresh) {
+            val current = _feedState.value
+            if (current is FeedUiState.Success && current.query == activeQuery && current.videos.isNotEmpty()) {
+                return
+            }
+        }
+        feedLoadJob?.cancel()
+        _feedState.value = FeedUiState.Loading
+        feedLoadJob = viewModelScope.launch {
+            val result = feedRepo.fetchVideos(query = activeQuery, limit = 24)
+            _feedState.value = result.fold(
+                onSuccess = { videos ->
+                    if (videos.isEmpty()) {
+                        FeedUiState.Error("কোনো ভিডিও পাওয়া যায়নি। অন্য ক্যাটাগরি বা সার্চ চেষ্টা করুন।", category)
+                    } else {
+                        FeedUiState.Success(videos = videos, category = category, query = activeQuery)
+                    }
+                },
+                onFailure = { error ->
+                    FeedUiState.Error(
+                        message = error.message ?: "ভিডিও ফিড লোড করা যায়নি। ইন্টারনেট চেক করুন।",
+                        category = category
+                    )
+                }
+            )
+        }
     }
 
     /**

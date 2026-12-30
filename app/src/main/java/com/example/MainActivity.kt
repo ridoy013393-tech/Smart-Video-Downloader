@@ -11,41 +11,40 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -80,15 +79,19 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.ElegantDarkCard
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.ui.theme.ElegantDarkBg
+import com.example.ui.theme.ElegantDarkBorder
 import com.example.ui.theme.ElegantDarkSurface
 import com.example.ui.theme.ElegantDeepPlum
 import com.example.ui.theme.ElegantLavender
-import com.example.ui.theme.ElegantTextMuted
 import com.example.ui.theme.ElegantTextPrimary
 import com.example.ui.theme.ElegantTextSecondary
+import com.example.ui.theme.FloatingNavBackground
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.isAppDarkTheme
 import com.example.util.PermissionManager
 
 class MainActivity : ComponentActivity() {
@@ -263,6 +266,7 @@ fun MainAppContent(
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val browserUrl by viewModel.browserUrl.collectAsStateWithLifecycle()
     val browserLaunchToken by viewModel.browserLaunchToken.collectAsStateWithLifecycle()
+    val youtubePlayerUrl by viewModel.youtubePlayerUrl.collectAsStateWithLifecycle()
 
     val screens = listOf(
         Screen.HOME,
@@ -325,40 +329,40 @@ fun MainAppContent(
             modifier = Modifier.fillMaxSize(),
             containerColor = com.example.ui.theme.ElegantDarkBg,
             topBar = {
-                AppHeader(
-                    title = when (currentRoute) {
-                        Screen.HOME.route -> "Smart Downloader"
-                        Screen.PLAYER.route -> "Media Player"
-                        Screen.DOWNLOADER.route -> "Downloads"
-                        Screen.BOT.route -> "Bot Control"
-                        Screen.SETTINGS.route -> "Settings"
-                        Screen.ABOUT.route -> "About & Developer"
-                        else -> "Smart Downloader"
-                    },
-                    subtitle = when (currentRoute) {
-                        Screen.HOME.route -> "Turbo 8-Thread Video Engine"
-                        Screen.PLAYER.route -> "Offline Audio & Video Library"
-                        Screen.DOWNLOADER.route -> "Queue & Saved Media"
-                        Screen.BOT.route -> "Quick Toggle"
-                        else -> null
-                    },
-                    onBackClick = if (isSubScreen) {
-                        { navController.popBackStack() }
-                    } else null,
-                    onBotClick = null,
-                    isBotActive = false,
-                    onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
-                        {
-                            navController.navigate(Screen.SETTINGS.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                if (currentRoute != Screen.HOME.route) {
+                    AppHeader(
+                        title = when (currentRoute) {
+                            Screen.PLAYER.route -> "My Files"
+                            Screen.DOWNLOADER.route -> "Downloads"
+                            Screen.BOT.route -> "Bot Control"
+                            Screen.SETTINGS.route -> "Settings"
+                            Screen.ABOUT.route -> "About & Developer"
+                            else -> "Smart Downloader"
+                        },
+                        subtitle = when (currentRoute) {
+                            Screen.PLAYER.route -> "Offline Audio & Video Library"
+                            Screen.DOWNLOADER.route -> "Queue & Saved Media"
+                            Screen.BOT.route -> "Quick Toggle"
+                            else -> null
+                        },
+                        onBackClick = if (isSubScreen) {
+                            { navController.popBackStack() }
+                        } else null,
+                        onBotClick = null,
+                        isBotActive = false,
+                        onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
+                            {
+                                navController.navigate(Screen.SETTINGS.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
                             }
-                        }
-                    } else null
-                )
+                        } else null
+                    )
+                }
             },
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -392,68 +396,22 @@ fun MainAppContent(
                     )
 
                     if (!isSubScreen) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = com.example.ui.theme.ElegantDarkBorder.copy(alpha = 0.6f)
-                        )
-                        NavigationBar(
-                            containerColor = ElegantDarkSurface,
-                            tonalElevation = 0.dp,
-                            windowInsets = WindowInsets.navigationBars,
-                            modifier = Modifier.testTag("bottom_navigation_bar")
-                        ) {
-                            screens.forEach { screen ->
-                                val isSelected = currentRoute == screen.route
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = {
-                                        if (currentRoute != screen.route) {
-                                            navController.navigate(screen.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
+                        FloatingPillBottomBar(
+                            screens = screens,
+                            currentRoute = currentRoute,
+                            activeDownloadingCount = activeDownloadingCount,
+                            onSelectScreen = { screen ->
+                                if (currentRoute != screen.route) {
+                                    navController.navigate(screen.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
                                         }
-                                    },
-                                    icon = {
-                                        if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
-                                            BadgedBox(badge = { Badge { Text("$activeDownloadingCount") } }) {
-                                                Icon(
-                                                    imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-                                                    contentDescription = screen.title
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
-                                                contentDescription = screen.title
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = screen.title,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 11.sp
-                                            )
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = ElegantDeepPlum,
-                                        selectedTextColor = ElegantLavender,
-                                        indicatorColor = ElegantLavender,
-                                        unselectedIconColor = ElegantTextSecondary,
-                                        unselectedTextColor = ElegantTextSecondary
-                                    ),
-                                    modifier = Modifier.testTag("nav_item_${screen.route}")
-                                )
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -710,7 +668,157 @@ fun MainAppContent(
                 }
             )
         }
+
+        // Distraction-Free In-App YouTube IFrame Player Overlay
+        val activeYtUrl = youtubePlayerUrl
+        if (activeYtUrl != null) {
+            com.example.ui.components.YouTubeCleanPlayerOverlay(
+                videoUrl = activeYtUrl,
+                onClose = { viewModel.closeYouTubeCleanPlayer() },
+                onDownloadClick = { urlToSave ->
+                    viewModel.closeYouTubeCleanPlayer()
+                    viewModel.closeInAppBrowser()
+                    navController.navigate(Screen.HOME.route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                    viewModel.applyDetectedUrl(urlToSave)
+                },
+                onOpenInBrowser = { urlToBrowse ->
+                    viewModel.closeYouTubeCleanPlayer()
+                    viewModel.openInAppBrowser(urlToBrowse)
+                }
+            )
+        }
         }
     }
+    }
 }
+
+@Composable
+private fun FloatingPillBottomBar(
+    screens: List<Screen>,
+    currentRoute: String?,
+    activeDownloadingCount: Int,
+    onSelectScreen: (Screen) -> Unit
+) {
+    val isDark = isAppDarkTheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = FloatingNavBackground,
+            shadowElevation = if (isDark) 14.dp else 12.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = ElegantDarkBorder.copy(alpha = if (isDark) 0.9f else 0.75f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(66.dp)
+                .testTag("bottom_navigation_bar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                screens.forEach { screen ->
+                    val isSelected = currentRoute == screen.route
+                    val label = when (screen) {
+                        Screen.HOME -> "Home"
+                        Screen.DOWNLOADER -> "Queue"
+                        Screen.PLAYER -> "Files"
+                        Screen.SETTINGS -> "Settings"
+                        else -> screen.title
+                    }
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) ElegantLavender else ElegantTextSecondary,
+                        label = "nav_icon_tint"
+                    )
+                    val labelTint by animateColorAsState(
+                        targetValue = if (isSelected) ElegantLavender else ElegantTextSecondary,
+                        label = "nav_label_tint"
+                    )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) ElegantDeepPlum else FloatingNavBackground,
+                        label = "nav_pill_bg"
+                    )
+
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = ripple(bounded = true, color = ElegantLavender.copy(alpha = 0.2f)),
+                                onClick = { onSelectScreen(screen) }
+                            )
+                            .testTag("nav_item_${screen.route}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 16.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
+                                contentDescription = label,
+                                tint = iconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 8.dp, y = (-4).dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(ElegantLavender),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (activeDownloadingCount > 9) "9+" else "$activeDownloadingCount",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 9.sp
+                                        ),
+                                        color = ElegantDarkBg,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            color = labelTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 10.5.sp
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

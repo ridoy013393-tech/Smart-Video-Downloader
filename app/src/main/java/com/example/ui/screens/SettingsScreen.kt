@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DarkMode
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
@@ -228,16 +230,60 @@ fun SettingsScreen(
         // ==========================================
         SettingsSection(title = "APPEARANCE & ALERTS") {
             SettingsItem(
-                icon = Icons.Filled.DarkMode,
+                icon = when (theme) {
+                    AppTheme.DARK -> Icons.Filled.DarkMode
+                    AppTheme.LIGHT -> Icons.Filled.LightMode
+                    AppTheme.SYSTEM -> Icons.Filled.BrightnessAuto
+                },
                 title = "App Theme",
                 subtitle = when (theme) {
-                    AppTheme.DARK -> "Dark Theme (Default)"
-                    AppTheme.LIGHT -> "Light Theme"
-                    AppTheme.SYSTEM -> "System Default"
+                    AppTheme.DARK -> "Obsidian Dark"
+                    AppTheme.LIGHT -> "Crystal Light"
+                    AppTheme.SYSTEM -> "Follow System"
                 },
                 onClick = { showThemeDialog = true },
                 testTag = "setting_item_theme"
             )
+
+            // Instant 1-tap Dark / Light / System segmented switcher
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ElegantDarkBg)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                InlineThemeSegment(
+                    label = "Dark",
+                    icon = Icons.Filled.DarkMode,
+                    selected = theme == AppTheme.DARK,
+                    onClick = { viewModel.setTheme(AppTheme.DARK) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_segment_dark")
+                )
+                InlineThemeSegment(
+                    label = "Light",
+                    icon = Icons.Filled.LightMode,
+                    selected = theme == AppTheme.LIGHT,
+                    onClick = { viewModel.setTheme(AppTheme.LIGHT) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_segment_light")
+                )
+                InlineThemeSegment(
+                    label = "System",
+                    icon = Icons.Filled.BrightnessAuto,
+                    selected = theme == AppTheme.SYSTEM,
+                    onClick = { viewModel.setTheme(AppTheme.SYSTEM) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_segment_system")
+                )
+            }
 
             HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
 
@@ -689,7 +735,7 @@ private fun SettingsToggleItem(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = ElegantDeepPlum,
+                checkedThumbColor = ElegantDarkBg,
                 checkedTrackColor = ElegantLavender,
                 uncheckedThumbColor = ElegantTextMuted,
                 uncheckedTrackColor = ElegantDarkBg
@@ -718,5 +764,48 @@ private fun ThemeOption(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = title, style = MaterialTheme.typography.bodyMedium, color = ElegantTextPrimary)
+    }
+}
+
+@Composable
+private fun InlineThemeSegment(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) ElegantDeepPlum else ElegantDarkBg,
+        border = if (selected) BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.55f)) else null,
+        modifier = modifier.height(40.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) ElegantLavender else ElegantTextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 11.5.sp
+                ),
+                color = if (selected) ElegantLavender else ElegantTextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

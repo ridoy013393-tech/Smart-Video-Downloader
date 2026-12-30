@@ -428,6 +428,45 @@ object SmartInputRouter {
         return false
     }
 
+    private val YOUTUBE_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+
+    /**
+     * Extracts a strictly validated 11-character YouTube video ID from watch, shorts, live,
+     * embed, or youtu.be URLs. Returns null for homepages, channels, playlists, or invalid IDs.
+     */
+    fun extractYouTubeVideoId(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+        val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val uri = safeParseUri(normalized) ?: return null
+        val host = (uri.host ?: "").lowercase(Locale.ROOT)
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .removePrefix("mobile.")
+            .removePrefix("web.")
+        val pathSegments = uri.pathSegments.orEmpty()
+
+        val candidate: String? = when (host) {
+            "youtu.be" -> pathSegments.firstOrNull()
+            "youtube.com", "youtube-nocookie.com", "music.youtube.com" -> {
+                val first = pathSegments.firstOrNull()?.lowercase(Locale.ROOT)
+                when {
+                    first == "watch" -> uri.getQueryParameter("v")
+                    first in setOf("shorts", "embed", "live", "v") -> pathSegments.getOrNull(1)
+                    else -> null
+                }
+            }
+            else -> null
+        }
+
+        val cleaned = candidate?.substringBefore('?')?.substringBefore('&')?.substringBefore('#')?.trim()
+        return cleaned?.takeIf { YOUTUBE_ID_REGEX.matches(it) }
+    }
+
     fun extractDisplayDomain(url: String): String {
         val host = extractHost(url) ?: return url
         return host.removePrefix("www.").removePrefix("m.").removePrefix("web.")

@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -20,55 +21,55 @@ import androidx.core.view.WindowCompat
 import com.example.data.model.AppTheme
 
 private val ElegantDarkColorScheme = darkColorScheme(
-    primary = ElegantLavender,
-    onPrimary = ElegantDeepPlum,
-    primaryContainer = ElegantDeepPlum,
-    onPrimaryContainer = ElegantPlumLight,
-    secondary = AccentCyan,
+    primary = DarkAppPalette.primary,
+    onPrimary = DarkAppPalette.primaryContainer,
+    primaryContainer = DarkAppPalette.primaryContainer,
+    onPrimaryContainer = DarkAppPalette.onPrimaryContainer,
+    secondary = DarkAppPalette.secondary,
     onSecondary = Color(0xFF042030),
-    secondaryContainer = ElegantPlumContainer,
-    onSecondaryContainer = ElegantPlumLight,
-    tertiary = ElegantSuccess,
+    secondaryContainer = DarkAppPalette.primaryContainerHighlight,
+    onSecondaryContainer = DarkAppPalette.onPrimaryContainer,
+    tertiary = DarkAppPalette.success,
     onTertiary = Color(0xFF022C22),
-    tertiaryContainer = ElegantSuccessContainer,
-    onTertiaryContainer = ElegantSuccess,
-    error = ElegantError,
-    onError = ElegantOnError,
-    errorContainer = ElegantErrorContainer,
-    onErrorContainer = ElegantOnErrorContainer,
-    background = ElegantDarkBg,
-    onBackground = ElegantTextPrimary,
-    surface = ElegantDarkSurface,
-    onSurface = ElegantTextPrimary,
-    surfaceVariant = ElegantDarkCard,
-    onSurfaceVariant = ElegantTextSecondary,
-    outline = ElegantDarkBorder
+    tertiaryContainer = DarkAppPalette.successContainer,
+    onTertiaryContainer = DarkAppPalette.success,
+    error = DarkAppPalette.error,
+    onError = DarkAppPalette.onError,
+    errorContainer = DarkAppPalette.errorContainer,
+    onErrorContainer = DarkAppPalette.onErrorContainer,
+    background = DarkAppPalette.bg,
+    onBackground = DarkAppPalette.textPrimary,
+    surface = DarkAppPalette.surface,
+    onSurface = DarkAppPalette.textPrimary,
+    surfaceVariant = DarkAppPalette.card,
+    onSurfaceVariant = DarkAppPalette.textSecondary,
+    outline = DarkAppPalette.border
 )
 
 private val ElegantLightColorScheme = lightColorScheme(
-    primary = Color(0xFF6344D4),
+    primary = LightAppPalette.primary,
     onPrimary = Color.White,
-    primaryContainer = ElegantPlumLight,
-    onPrimaryContainer = Color(0xFF1F0C5C),
-    secondary = Color(0xFF0284C7),
+    primaryContainer = LightAppPalette.primaryContainer,
+    onPrimaryContainer = LightAppPalette.onPrimaryContainer,
+    secondary = LightAppPalette.secondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
+    secondaryContainer = LightAppPalette.secondaryContainer,
     onSecondaryContainer = Color(0xFF0C4A6E),
-    tertiary = Color(0xFF059669),
+    tertiary = LightAppPalette.success,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFD1FAE5),
+    tertiaryContainer = LightAppPalette.successContainer,
     onTertiaryContainer = Color(0xFF064E3B),
-    error = Color(0xFFE11D48),
+    error = LightAppPalette.error,
     onError = Color.White,
-    errorContainer = Color(0xFFFFE4E6),
-    onErrorContainer = Color(0xFF881337),
-    background = LightBg,
-    onBackground = LightTextPrimary,
-    surface = LightSurface,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightTextSecondary,
-    outline = LightBorder
+    errorContainer = LightAppPalette.errorContainer,
+    onErrorContainer = LightAppPalette.onErrorContainer,
+    background = LightAppPalette.bg,
+    onBackground = LightAppPalette.textPrimary,
+    surface = LightAppPalette.surface,
+    onSurface = LightAppPalette.textPrimary,
+    surfaceVariant = LightAppPalette.surfaceVariant,
+    onSurfaceVariant = LightAppPalette.textSecondary,
+    outline = LightAppPalette.border
 )
 
 val AppShapes = Shapes(
@@ -85,10 +86,17 @@ fun MyApplicationTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val systemDark = isSystemInDarkTheme()
     val darkTheme = when (appTheme) {
-        AppTheme.SYSTEM -> true
+        AppTheme.SYSTEM -> systemDark
         AppTheme.DARK -> true
         AppTheme.LIGHT -> false
+    }
+
+    // Update the reactive global palette immediately before composing children
+    val targetPalette = if (darkTheme) DarkAppPalette else LightAppPalette
+    if (activeAppPalette != targetPalette) {
+        activeAppPalette = targetPalette
     }
 
     val colorScheme = when {
