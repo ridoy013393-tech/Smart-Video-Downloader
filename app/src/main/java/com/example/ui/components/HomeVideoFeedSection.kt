@@ -22,10 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -282,21 +285,93 @@ fun FeedVideoCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                    val meta = listOfNotNull(
+                    val authorLine = listOfNotNull(
                         item.author.takeIf { it.isNotBlank() },
-                        item.viewCountText.takeIf { it.isNotBlank() },
                         item.publishedText.takeIf { it.isNotBlank() }
                     ).joinToString(" • ")
 
                     Text(
-                        text = meta,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        text = authorLine,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
                         color = ElegantTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+
+                    val hasMetrics = item.viewCountText.isNotBlank() ||
+                        item.likeCountText.isNotBlank() ||
+                        item.commentCountText.isNotBlank()
+                    if (hasMetrics) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (item.viewCountText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Visibility,
+                                        contentDescription = null,
+                                        tint = AccentCyan.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = item.viewCountText.replace(" views", "", ignoreCase = true),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = ElegantTextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (item.likeCountText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ThumbUp,
+                                        contentDescription = null,
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = item.likeCountText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = ElegantTextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (item.commentCountText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Comment,
+                                        contentDescription = null,
+                                        tint = ElegantLavender,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = item.commentCountText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = ElegantTextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 IconButton(

@@ -112,6 +112,12 @@
             </intent-filter>
         </service>
 
+        <!-- Foreground Service keeping YouTube Audio Mode alive while screen is off -->
+        <service
+            android:name=".service.YouTubeAudioKeepAliveService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+
         <!-- WorkManager Foreground Service type declaration required for Android 14+ -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

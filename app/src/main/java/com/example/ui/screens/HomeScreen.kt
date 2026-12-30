@@ -1237,7 +1237,7 @@ fun HomeScreen(
                     FeedVideoCard(
                         item = video,
                         onPlay = { selected ->
-                            viewModel.openYouTubeCleanPlayer(selected.watchUrl)
+                            viewModel.openYouTubeCleanPlayer(selected.watchUrl, selected)
                         },
                         onDownload = { selected ->
                             viewModel.applyDetectedUrl(selected.watchUrl)

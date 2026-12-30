@@ -25,10 +25,42 @@ data class FeedVideoItem(
     val durationText: String,
     val viewCountText: String,
     val publishedText: String,
-    val thumbnailUrl: String
+    val thumbnailUrl: String,
+    val likeCountText: String = "",
+    val commentCountText: String = "",
+    val description: String = ""
 ) {
     val watchUrl: String
         get() = "https://www.youtube.com/watch?v=$videoId"
+}
+
+data class VideoDetails(
+    val videoId: String,
+    val title: String,
+    val author: String,
+    val thumbnailUrl: String,
+    val viewCountText: String,
+    val likeCountText: String,
+    val commentCountText: String,
+    val publishedText: String,
+    val durationText: String,
+    val description: String
+)
+
+data class VideoComment(
+    val id: String,
+    val author: String,
+    val text: String,
+    val likeCountText: String,
+    val publishedText: String,
+    val authorAvatarUrl: String = ""
+)
+
+sealed interface CommentsUiState {
+    data object Idle : CommentsUiState
+    data object Loading : CommentsUiState
+    data class Success(val comments: List<VideoComment>, val totalCountText: String = "") : CommentsUiState
+    data class Error(val message: String) : CommentsUiState
 }
 
 enum class FeedCategory(val label: String, val query: String) {
@@ -231,8 +263,11 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
             val details = detailsMap[item.videoId]
             if (details != null) {
                 item.copy(
-                    durationText = item.durationText.ifBlank { details.first },
-                    viewCountText = details.second
+                    durationText = item.durationText.ifBlank { details.durationText },
+                    viewCountText = details.viewCountText.ifBlank { item.viewCountText },
+                    likeCountText = details.likeCountText,
+                    commentCountText = details.commentCountText,
+                    description = details.description.ifBlank { item.description }
                 )
             } else {
                 item
@@ -240,12 +275,20 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
         }
     }
 
-    private fun fetchVideoDetailsMap(apiKey: String, ids: List<String>): Map<String, Pair<String, String>> {
+    private data class VideoStatsBatch(
+        val durationText: String,
+        val viewCountText: String,
+        val likeCountText: String,
+        val commentCountText: String,
+        val description: String
+    )
+
+    private fun fetchVideoDetailsMap(apiKey: String, ids: List<String>): Map<String, VideoStatsBatch> {
         if (ids.isEmpty()) return emptyMap()
         val encodedIds = URLEncoder.encode(ids.take(50).joinToString(","), StandardCharsets.UTF_8.name())
         val encodedKey = URLEncoder.encode(apiKey, StandardCharsets.UTF_8.name())
         val url = "https://www.googleapis.com/youtube/v3/videos" +
-            "?part=contentDetails,statistics&id=$encodedIds&key=$encodedKey"
+            "?part=snippet,contentDetails,statistics&id=$encodedIds&key=$encodedKey"
 
         val request = Request.Builder()
             .url(url)
@@ -258,18 +301,164 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
             response.body?.string().orEmpty()
         }
         val items = JSONObject(body).optJSONArray("items") ?: return emptyMap()
-        val map = HashMap<String, Pair<String, String>>(items.length())
+        val map = HashMap<String, VideoStatsBatch>(items.length())
         for (i in 0 until items.length()) {
             val obj = items.optJSONObject(i) ?: continue
             val id = obj.optString("id").trim()
             if (id.isBlank()) continue
             val isoDur = obj.optJSONObject("contentDetails")?.optString("duration").orEmpty()
             val formattedDur = parseIsoDuration(isoDur)
-            val viewsRaw = obj.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: 0L
-            val formattedViews = if (viewsRaw > 0L) formatViews(viewsRaw) else ""
-            map[id] = formattedDur to formattedViews
+            val stats = obj.optJSONObject("statistics")
+            val viewsRaw = stats?.optString("viewCount")?.toLongOrNull() ?: 0L
+            val likesRaw = stats?.optString("likeCount")?.toLongOrNull() ?: 0L
+            val commentsRaw = stats?.optString("commentCount")?.toLongOrNull() ?: 0L
+            val desc = decodeHtmlEntities(obj.optJSONObject("snippet")?.optString("description").orEmpty().trim())
+            map[id] = VideoStatsBatch(
+                durationText = formattedDur,
+                viewCountText = if (viewsRaw > 0L) formatViews(viewsRaw) else "",
+                likeCountText = if (likesRaw > 0L) formatCompactCount(likesRaw) else "",
+                commentCountText = if (commentsRaw > 0L) formatCompactCount(commentsRaw) else "",
+                description = desc.take(2000)
+            )
         }
         return map
+    }
+
+    suspend fun fetchVideoDetails(videoId: String): Result<VideoDetails> = withContext(Dispatchers.IO) {
+        val cleanId = SmartInputRouter.extractYouTubeVideoId("https://youtu.be/$videoId")
+            ?: return@withContext Result.failure(IllegalArgumentException("সঠিক ভিডিও ID পাওয়া যায়নি।"))
+
+        val apiKey = resolveApiKey()
+        if (!apiKey.isNullOrBlank()) {
+            val fromApi = runCatching {
+                val encodedKey = URLEncoder.encode(apiKey, StandardCharsets.UTF_8.name())
+                val url = "https://www.googleapis.com/youtube/v3/videos" +
+                    "?part=snippet,contentDetails,statistics&id=$cleanId&key=$encodedKey"
+                val request = Request.Builder()
+                    .url(url)
+                    .withAndroidApiHeaders()
+                    .header("Accept", "application/json")
+                    .build()
+                val body = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("Video Details HTTP ${response.code}")
+                    response.body?.string().orEmpty()
+                }
+                val item = JSONObject(body).optJSONArray("items")?.optJSONObject(0)
+                    ?: throw IllegalStateException("Empty video details")
+                val snippet = item.optJSONObject("snippet")
+                val stats = item.optJSONObject("statistics")
+                val viewsRaw = stats?.optString("viewCount")?.toLongOrNull() ?: 0L
+                val likesRaw = stats?.optString("likeCount")?.toLongOrNull() ?: 0L
+                val commentsRaw = stats?.optString("commentCount")?.toLongOrNull() ?: 0L
+                VideoDetails(
+                    videoId = cleanId,
+                    title = decodeHtmlEntities(snippet?.optString("title").orEmpty().trim()),
+                    author = decodeHtmlEntities(snippet?.optString("channelTitle").orEmpty().trim()).ifBlank { "YouTube" },
+                    thumbnailUrl = pickBestThumbnail(snippet?.optJSONObject("thumbnails"), cleanId),
+                    viewCountText = if (viewsRaw > 0L) formatViews(viewsRaw) else "",
+                    likeCountText = if (likesRaw > 0L) formatCompactCount(likesRaw) else "",
+                    commentCountText = if (commentsRaw > 0L) formatCompactCount(commentsRaw) else "",
+                    publishedText = formatRelativeDate(snippet?.optString("publishedAt").orEmpty()),
+                    durationText = parseIsoDuration(item.optJSONObject("contentDetails")?.optString("duration").orEmpty()),
+                    description = decodeHtmlEntities(snippet?.optString("description").orEmpty().trim())
+                )
+            }.onFailure {
+                Log.w(TAG, "YouTube Data API video details failed: ${it.message}")
+            }.getOrNull()
+
+            if (fromApi != null) {
+                return@withContext Result.success(fromApi)
+            }
+        }
+
+        // Lightweight oEmbed fallback when API key isn't active or quota exceeded
+        runCatching {
+            val encodedWatch = URLEncoder.encode("https://www.youtube.com/watch?v=$cleanId", StandardCharsets.UTF_8.name())
+            val req = Request.Builder()
+                .url("https://www.youtube.com/oembed?url=$encodedWatch&format=json")
+                .header("Accept", "application/json")
+                .build()
+            val body = client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) throw IllegalStateException("oEmbed HTTP ${res.code}")
+                res.body?.string().orEmpty()
+            }
+            val json = JSONObject(body)
+            VideoDetails(
+                videoId = cleanId,
+                title = json.optString("title").trim(),
+                author = json.optString("author_name").trim().ifBlank { "YouTube" },
+                thumbnailUrl = json.optString("thumbnail_url").trim()
+                    .ifBlank { "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg" },
+                viewCountText = "",
+                likeCountText = "",
+                commentCountText = "",
+                publishedText = "",
+                durationText = "",
+                description = ""
+            )
+        }
+    }
+
+    suspend fun fetchVideoComments(
+        videoId: String,
+        maxResults: Int = 30
+    ): Result<List<VideoComment>> = withContext(Dispatchers.IO) {
+        val cleanId = SmartInputRouter.extractYouTubeVideoId("https://youtu.be/$videoId")
+            ?: return@withContext Result.failure(IllegalArgumentException("সঠিক ভিডিও ID পাওয়া যায়নি।"))
+
+        val apiKey = resolveApiKey()
+            ?: return@withContext Result.failure(
+                IllegalStateException("কমেন্ট দেখার জন্য YOUTUBE_API_KEY সেট থাকা প্রয়োজন।")
+            )
+
+        runCatching {
+            val encodedKey = URLEncoder.encode(apiKey, StandardCharsets.UTF_8.name())
+            val safeMax = maxResults.coerceIn(1, 50)
+            val url = "https://www.googleapis.com/youtube/v3/commentThreads" +
+                "?part=snippet&videoId=$cleanId&order=relevance&maxResults=$safeMax&textFormat=plainText&key=$encodedKey"
+            val request = Request.Builder()
+                .url(url)
+                .withAndroidApiHeaders()
+                .header("Accept", "application/json")
+                .build()
+
+            val (code, body) = client.newCall(request).execute().use { response ->
+                response.code to response.body?.string().orEmpty()
+            }
+            if (code == 403 && body.contains("commentsDisabled", ignoreCase = true)) {
+                throw IllegalStateException("এই ভিডিওটিতে কমেন্ট বন্ধ করা আছে।")
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("কমেন্ট লোড করা যায়নি (HTTP $code)।")
+            }
+
+            val items = JSONObject(body).optJSONArray("items") ?: return@runCatching emptyList()
+            val out = ArrayList<VideoComment>(items.length())
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val top = obj.optJSONObject("snippet")
+                    ?.optJSONObject("topLevelComment")
+                    ?.optJSONObject("snippet") ?: continue
+                val text = decodeHtmlEntities(top.optString("textDisplay").trim())
+                if (text.isBlank()) continue
+                val author = top.optString("authorDisplayName").trim().ifBlank { "User" }
+                val likes = top.optLong("likeCount", 0L)
+                val published = formatRelativeDate(top.optString("publishedAt"))
+                val avatar = top.optString("authorProfileImageUrl").trim()
+                out.add(
+                    VideoComment(
+                        id = id.ifBlank { "c_$i" },
+                        author = author,
+                        text = text,
+                        likeCountText = if (likes > 0L) formatCompactCount(likes) else "",
+                        publishedText = published,
+                        authorAvatarUrl = avatar
+                    )
+                )
+            }
+            out
+        }
     }
 
     private fun parseVideosListResponse(body: String, limit: Int): List<FeedVideoItem> {
@@ -288,8 +477,12 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
             val published = formatRelativeDate(snippet.optString("publishedAt"))
             val isoDur = obj.optJSONObject("contentDetails")?.optString("duration").orEmpty()
             val duration = parseIsoDuration(isoDur)
-            val viewsRaw = obj.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: 0L
+            val stats = obj.optJSONObject("statistics")
+            val viewsRaw = stats?.optString("viewCount")?.toLongOrNull() ?: 0L
+            val likesRaw = stats?.optString("likeCount")?.toLongOrNull() ?: 0L
+            val commentsRaw = stats?.optString("commentCount")?.toLongOrNull() ?: 0L
             val views = if (viewsRaw > 0L) formatViews(viewsRaw) else ""
+            val desc = decodeHtmlEntities(snippet.optString("description").trim()).take(2000)
 
             out.add(
                 FeedVideoItem(
@@ -299,7 +492,10 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
                     durationText = duration,
                     viewCountText = views,
                     publishedText = published,
-                    thumbnailUrl = thumbUrl
+                    thumbnailUrl = thumbUrl,
+                    likeCountText = if (likesRaw > 0L) formatCompactCount(likesRaw) else "",
+                    commentCountText = if (commentsRaw > 0L) formatCompactCount(commentsRaw) else "",
+                    description = desc
                 )
             )
         }
@@ -574,11 +770,15 @@ class YouTubeFeedRepository(private val appContext: Context? = null) {
     }
 
     private fun formatViews(count: Long): String {
+        return "${formatCompactCount(count)} views"
+    }
+
+    private fun formatCompactCount(count: Long): String {
         return when {
-            count >= 1_000_000_000L -> "%.1fB views".format(Locale.US, count / 1_000_000_000.0)
-            count >= 1_000_000L -> "%.1fM views".format(Locale.US, count / 1_000_000.0)
-            count >= 1_000L -> "%.1fK views".format(Locale.US, count / 1_000.0)
-            else -> "$count views"
+            count >= 1_000_000_000L -> "%.1fB".format(Locale.US, count / 1_000_000_000.0)
+            count >= 1_000_000L -> "%.1fM".format(Locale.US, count / 1_000_000.0)
+            count >= 1_000L -> "%.1fK".format(Locale.US, count / 1_000.0)
+            else -> "$count"
         }
     }
 

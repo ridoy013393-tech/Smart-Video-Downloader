@@ -25,8 +25,11 @@ import com.example.data.remote.AiResult
 import com.example.data.remote.AiVideoSummary
 import com.example.data.remote.FeedCategory
 import com.example.data.remote.FeedUiState
+import com.example.data.remote.FeedVideoItem
 import com.example.data.remote.UpdateRepository
 import com.example.data.remote.VideoAnalysisResult
+import com.example.data.remote.VideoComment
+import com.example.data.remote.VideoDetails
 import com.example.data.remote.VideoInfoRepository
 import com.example.data.remote.YouTubeFeedRepository
 import com.example.ui.components.AiChatMessage
@@ -109,6 +112,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Distraction-free YouTube IFrame Player Overlay State
     private val _youtubePlayerUrl = MutableStateFlow<String?>(null)
     val youtubePlayerUrl: StateFlow<String?> = _youtubePlayerUrl.asStateFlow()
+
+    private val _youtubePlayerInitialItem = MutableStateFlow<FeedVideoItem?>(null)
+    val youtubePlayerInitialItem: StateFlow<FeedVideoItem?> = _youtubePlayerInitialItem.asStateFlow()
 
     // Scrollable Home YouTube Video Feed State
     private val _selectedFeedCategory = MutableStateFlow(FeedCategory.TRENDING)
@@ -448,9 +454,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _browserUrl.value = null
     }
 
-    fun openYouTubeCleanPlayer(url: String) {
+    fun openYouTubeCleanPlayer(url: String, initialItem: FeedVideoItem? = null) {
         val normalized = SmartInputRouter.ensureHttpScheme(url)
         if (SmartInputRouter.extractYouTubeVideoId(normalized) != null) {
+            _youtubePlayerInitialItem.value = initialItem
             _youtubePlayerUrl.value = normalized
         } else {
             openInAppBrowser(normalized)
@@ -459,6 +466,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeYouTubeCleanPlayer() {
         _youtubePlayerUrl.value = null
+        _youtubePlayerInitialItem.value = null
+    }
+
+    suspend fun fetchYouTubeVideoDetails(videoId: String): Result<VideoDetails> {
+        return feedRepo.fetchVideoDetails(videoId)
+    }
+
+    suspend fun fetchYouTubeVideoComments(videoId: String): Result<List<VideoComment>> {
+        return feedRepo.fetchVideoComments(videoId)
     }
 
     fun ensureHomeFeedLoaded() {

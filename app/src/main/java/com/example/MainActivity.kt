@@ -56,8 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -267,6 +268,8 @@ fun MainAppContent(
     val browserUrl by viewModel.browserUrl.collectAsStateWithLifecycle()
     val browserLaunchToken by viewModel.browserLaunchToken.collectAsStateWithLifecycle()
     val youtubePlayerUrl by viewModel.youtubePlayerUrl.collectAsStateWithLifecycle()
+    val youtubePlayerInitialItem by viewModel.youtubePlayerInitialItem.collectAsStateWithLifecycle()
+    val hasFullscreenOverlay = browserUrl != null || youtubePlayerUrl != null
 
     val screens = listOf(
         Screen.HOME,
@@ -285,6 +288,13 @@ fun MainAppContent(
     // Persistent video modal state that survives screen lock/unlock and orientation changes
     var isVideoPlayerDismissed by rememberSaveable { mutableStateOf(false) }
     var isAudioSheetOpen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(youtubePlayerUrl) {
+        if (youtubePlayerUrl != null) {
+            // Avoid overlapping audio with any offline MediaPlaybackService track
+            com.example.service.MediaPlaybackService.instance?.pause()
+        }
+    }
 
     LaunchedEffect(currentTrack?.id, playbackRequestToken) {
         val trk = currentTrack
@@ -365,53 +375,55 @@ fun MainAppContent(
                 }
             },
             bottomBar = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Persistent Mini Player Bar above Navigation
-                    com.example.ui.components.MiniPlayerBar(
-                        track = currentTrack,
-                        isPlaying = isPlaying,
-                        currentPositionMs = currentPositionMs,
-                        durationMs = totalDurationMs,
-                        onPlayPause = {
-                            val svc = com.example.service.MediaPlaybackService.instance
-                            if (isPlaying) svc?.pause() else svc?.resume()
-                        },
-                        onSkipPrevious = {
-                            com.example.service.MediaPlaybackService.instance?.skipToPrevious()
-                        },
-                        onSkipNext = {
-                            com.example.service.MediaPlaybackService.instance?.skipToNext()
-                        },
-                        onClose = {
-                            com.example.service.MediaPlaybackService.stopPlaybackService(context)
-                        },
-                        onClick = {
-                            val active = currentTrack
-                            if (active?.mediaType == com.example.data.model.MediaType.VIDEO) {
-                                isVideoPlayerDismissed = false
-                            } else if (active != null) {
-                                isAudioSheetOpen = true
-                            }
-                        }
-                    )
-
-                    if (!isSubScreen) {
-                        FloatingPillBottomBar(
-                            screens = screens,
-                            currentRoute = currentRoute,
-                            activeDownloadingCount = activeDownloadingCount,
-                            onSelectScreen = { screen ->
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
+                if (!hasFullscreenOverlay) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Persistent Mini Player Bar above Navigation
+                        com.example.ui.components.MiniPlayerBar(
+                            track = currentTrack,
+                            isPlaying = isPlaying,
+                            currentPositionMs = currentPositionMs,
+                            durationMs = totalDurationMs,
+                            onPlayPause = {
+                                val svc = com.example.service.MediaPlaybackService.instance
+                                if (isPlaying) svc?.pause() else svc?.resume()
+                            },
+                            onSkipPrevious = {
+                                com.example.service.MediaPlaybackService.instance?.skipToPrevious()
+                            },
+                            onSkipNext = {
+                                com.example.service.MediaPlaybackService.instance?.skipToNext()
+                            },
+                            onClose = {
+                                com.example.service.MediaPlaybackService.stopPlaybackService(context)
+                            },
+                            onClick = {
+                                val active = currentTrack
+                                if (active?.mediaType == com.example.data.model.MediaType.VIDEO) {
+                                    isVideoPlayerDismissed = false
+                                } else if (active != null) {
+                                    isAudioSheetOpen = true
                                 }
                             }
                         )
+
+                        if (!isSubScreen) {
+                            FloatingPillBottomBar(
+                                screens = screens,
+                                currentRoute = currentRoute,
+                                activeDownloadingCount = activeDownloadingCount,
+                                onSelectScreen = { screen ->
+                                    if (currentRoute != screen.route) {
+                                        navController.navigate(screen.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -641,9 +653,9 @@ fun MainAppContent(
             }
         }
 
-        // Auto Floating Top-of-Screen Update Banner (overlays screen when a new release is detected)
+        // Auto Floating Top-of-Screen Update Banner (hidden during fullscreen video/browser overlays)
         FloatingUpdateBanner(
-            visible = isUpdateBannerVisible,
+            visible = isUpdateBannerVisible && !hasFullscreenOverlay,
             updateInfo = availableUpdateInfo,
             onOpenDetails = { viewModel.openUpdateDialog() },
             onOpenDownloadPage = { viewModel.openUpdateDownloadPage(preferReleasePage = true) },
@@ -665,15 +677,19 @@ fun MainAppContent(
                         launchSingleTop = true
                         restoreState = true
                     }
-                }
+                },
+                modifier = Modifier.zIndex(40f)
             )
         }
 
-        // Distraction-Free In-App YouTube IFrame Player Overlay
+        // Distraction-Free In-App YouTube IFrame Player Overlay (with Audio Mode, Quality, Stats & Comments)
         val activeYtUrl = youtubePlayerUrl
         if (activeYtUrl != null) {
             com.example.ui.components.YouTubeCleanPlayerOverlay(
                 videoUrl = activeYtUrl,
+                initialItem = youtubePlayerInitialItem,
+                onFetchVideoDetails = { vid -> viewModel.fetchYouTubeVideoDetails(vid) },
+                onFetchComments = { vid -> viewModel.fetchYouTubeVideoComments(vid) },
                 onClose = { viewModel.closeYouTubeCleanPlayer() },
                 onDownloadClick = { urlToSave ->
                     viewModel.closeYouTubeCleanPlayer()
@@ -688,7 +704,8 @@ fun MainAppContent(
                 onOpenInBrowser = { urlToBrowse ->
                     viewModel.closeYouTubeCleanPlayer()
                     viewModel.openInAppBrowser(urlToBrowse)
-                }
+                },
+                modifier = Modifier.zIndex(50f)
             )
         }
         }
