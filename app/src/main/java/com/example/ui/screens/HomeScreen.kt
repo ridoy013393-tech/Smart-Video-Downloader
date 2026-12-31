@@ -184,6 +184,7 @@ fun HomeScreen(
     var showAiChatSheet by remember { mutableStateOf(false) }
     var showSavedSheet by remember { mutableStateOf(false) }
     var showOthersSheet by remember { mutableStateOf(false) }
+    var showPrivateVaultSheet by remember { mutableStateOf(false) }
 
     val selectedFeedCategory by viewModel.selectedFeedCategory.collectAsStateWithLifecycle()
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
@@ -192,6 +193,7 @@ fun HomeScreen(
     val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val customShortcuts by viewModel.customShortcuts.collectAsStateWithLifecycle()
+    val privateLinks by viewModel.privateLinks.collectAsStateWithLifecycle()
     val pendingShortcutAction by viewModel.pendingShortcutAction.collectAsStateWithLifecycle()
 
     val voiceSearchLauncher = rememberLauncherForActivityResult(
@@ -1568,7 +1570,25 @@ fun HomeScreen(
             onOpenSaved = { showSavedSheet = true },
             onOpenBatch = { viewModel.openBatchDialog() },
             onOpenAi = { showAiChatSheet = true },
+            onOpenPrivateVault = { showPrivateVaultSheet = true },
             onDismiss = { showOthersSheet = false }
+        )
+    }
+
+    // Hidden PIN-Locked Private Links Vault
+    if (showPrivateVaultSheet) {
+        com.example.ui.components.PrivateLinksVaultSheet(
+            hasPin = viewModel.hasVaultPin(),
+            privateLinks = privateLinks,
+            onSetPin = { pin -> viewModel.setVaultPin(pin) },
+            onVerifyPin = { pin -> viewModel.verifyVaultPin(pin) },
+            onAddLink = { title, url, category ->
+                viewModel.addPrivateLink(title, url, category)
+            },
+            onRemoveLink = { id -> viewModel.removePrivateLink(id) },
+            onMoveLink = { id, moveUp -> viewModel.movePrivateLink(id, moveUp) },
+            onOpenUrl = { url -> viewModel.openInAppBrowser(url) },
+            onDismiss = { showPrivateVaultSheet = false }
         )
     }
 }

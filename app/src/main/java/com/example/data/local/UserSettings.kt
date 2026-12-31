@@ -18,6 +18,14 @@ data class CustomShortcut(
     val colorHex: Long = 0xFF7C3AED
 )
 
+data class PrivateLinkItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val category: String = "",
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
 class UserSettings(context: Context) {
 
     private val prefs: SharedPreferences =
@@ -139,6 +147,9 @@ class UserSettings(context: Context) {
 
     private val _customShortcuts = MutableStateFlow(loadCustomShortcuts())
     val customShortcuts: StateFlow<List<CustomShortcut>> = _customShortcuts.asStateFlow()
+
+    private val _privateLinks = MutableStateFlow(loadPrivateLinks())
+    val privateLinks: StateFlow<List<PrivateLinkItem>> = _privateLinks.asStateFlow()
 
     private fun loadTheme(): AppTheme {
         val name = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name) ?: AppTheme.SYSTEM.name
@@ -489,6 +500,88 @@ class UserSettings(context: Context) {
         }
     }
 
+    fun addPrivateLink(title: String, url: String, category: String = ""): Boolean {
+        val cleanTitle = title.trim().take(48)
+        val cleanUrl = url.trim()
+        val cleanCategory = category.trim().take(20)
+        if (cleanTitle.isBlank() || cleanUrl.isBlank()) return false
+        if (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        val current = _privateLinks.value
+        val newItem = PrivateLinkItem(
+            id = "plink_${System.currentTimeMillis()}_${current.size}",
+            title = cleanTitle,
+            url = cleanUrl,
+            category = cleanCategory,
+            addedAtMs = System.currentTimeMillis()
+        )
+        val updated = current + newItem
+        _privateLinks.value = updated
+        savePrivateLinks(updated)
+        return true
+    }
+
+    fun removePrivateLink(id: String) {
+        val updated = _privateLinks.value.filterNot { it.id == id }
+        _privateLinks.value = updated
+        savePrivateLinks(updated)
+    }
+
+    fun movePrivateLink(id: String, moveUp: Boolean) {
+        val list = _privateLinks.value.toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx == -1) return
+        val targetIdx = if (moveUp) idx - 1 else idx + 1
+        if (targetIdx !in list.indices) return
+        val item = list.removeAt(idx)
+        list.add(targetIdx, item)
+        _privateLinks.value = list
+        savePrivateLinks(list)
+    }
+
+    private fun savePrivateLinks(items: List<PrivateLinkItem>) {
+        try {
+            val arr = JSONArray()
+            items.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("title", item.title)
+                        put("url", item.url)
+                        put("category", item.category)
+                        put("addedAtMs", item.addedAtMs)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_PRIVATE_LINKS, arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadPrivateLinks(): List<PrivateLinkItem> {
+        val raw = prefs.getString(KEY_PRIVATE_LINKS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    val category = obj.optString("category").trim()
+                    val addedAtMs = obj.optLong("addedAtMs", 0L)
+                    if (id.isNotBlank() && title.isNotBlank() && url.isNotBlank()) {
+                        add(PrivateLinkItem(id = id, title = title, url = url, category = category, addedAtMs = addedAtMs))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun sha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
@@ -633,6 +726,7 @@ class UserSettings(context: Context) {
         private const val KEY_VAULT_PIN_HASH = "vault_pin_sha256"
         private const val KEY_VAULTED_FILES = "vaulted_file_paths_json"
         private const val KEY_CUSTOM_SHORTCUTS = "custom_shortcuts_json"
+        private const val KEY_PRIVATE_LINKS = "private_vault_links_json"
         private const val MAX_WATCH_HISTORY = 50
         private const val MAX_SEARCH_HISTORY = 12
         private const val MAX_CUSTOM_SHORTCUTS = 16

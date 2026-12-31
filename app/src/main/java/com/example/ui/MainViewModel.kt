@@ -194,6 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val searchHistory: StateFlow<List<String>> = app.userSettings.searchHistory
     val vaultedFilePaths: StateFlow<Set<String>> = app.userSettings.vaultedFilePaths
     val customShortcuts: StateFlow<List<com.example.data.local.CustomShortcut>> = app.userSettings.customShortcuts
+    val privateLinks: StateFlow<List<com.example.data.local.PrivateLinkItem>> = app.userSettings.privateLinks
 
     // Vertical Shorts Feed State
     private val _shortsFeedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
@@ -244,6 +245,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeCustomShortcut(id: String) {
         app.userSettings.removeCustomShortcut(id)
+    }
+
+    fun addPrivateLink(title: String, rawUrl: String, category: String = ""): Boolean {
+        val normalized = SmartInputRouter.ensureHttpScheme(rawUrl)
+        if (!SmartInputRouter.isSafeWebUrl(normalized)) return false
+        val host = android.net.Uri.parse(normalized).host.orEmpty()
+        if (host.isBlank() || !host.contains(".")) return false
+        return app.userSettings.addPrivateLink(title, normalized, category)
+    }
+
+    fun removePrivateLink(id: String) {
+        app.userSettings.removePrivateLink(id)
+    }
+
+    fun movePrivateLink(id: String, moveUp: Boolean) {
+        app.userSettings.movePrivateLink(id, moveUp)
     }
 
     fun ensureShortsFeedLoaded() {
