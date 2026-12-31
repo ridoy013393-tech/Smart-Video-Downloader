@@ -129,8 +129,10 @@ class MainActivity : ComponentActivity() {
                 missingPermissions = PermissionManager.getMissingPermissions(this@MainActivity)
             }
 
-            // On initial launch, check and prompt for any ungranted permissions
+            // Wait until the crisp splash animation finishes before prompting permissions
             LaunchedEffect(Unit) {
+                com.example.service.YouTubeAudioKeepAliveService.isAudioModePreferred = false
+                kotlinx.coroutines.delay(850L)
                 val missing = PermissionManager.getMissingPermissions(this@MainActivity)
                 missingPermissions = missing
                 if (missing.isNotEmpty()) {
@@ -405,17 +407,7 @@ fun MainAppContent(
                         onBackClick = if (isSubScreen) {
                             { navController.popBackStack() }
                         } else null,
-                        onSettingsClick = if (!isSubScreen && currentRoute != Screen.SETTINGS.route) {
-                            {
-                                navController.navigate(Screen.SETTINGS.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        } else null
+                        onSettingsClick = null
                     )
                 }
             },

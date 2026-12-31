@@ -83,7 +83,7 @@ jobs:
 
       - name: Auto-Bump Version for This Build
         run: |
-          BASE_CODE=19
+          BASE_CODE=20
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
           AUTO_CODE=$((BASE_CODE + RUN_NUM))
           AUTO_NAME="1.9.${RUN_NUM}"
@@ -101,8 +101,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.9.0")}"
-          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "19")}"
+          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.9.1")}"
+          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "20")}"
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -129,14 +129,11 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Pro animated launch splash screen with obsidian glow, spring logo pop, pulse ring & shimmer bar (zero white flash!)
-            - Continuous-playback Floating Mini YouTube Player bar above navigation
-            - Full-bleed vertical swipe Shorts / Reels tab
-            - Private Vault with SHA-256 4-digit PIN lock to hide & play private files
-            - Lossless Video → Audio (M4A) Extractor & Audio/Video Trimmer built right into Files
-            - Smart animated shimmer loading skeletons & removable Search History chips
-            - Smooth slide-fade tab transitions, haptic feedback, bouncing Queue badge & flying download dot animation
-            - Android home-screen App Shortcuts (Voice Search, Shorts, Downloads)
+            - Inline vertical auto-playing YouTube Shorts player (plays directly inside Shorts, no redirect to main player or audio mode)
+            - Ultra-smooth GPU-accelerated ~720ms launch splash animation with zero lag
+            - New **Others** shortcut button with custom link shortcut creator, popular sites & quick tools
+            - Cleaner Home screen (removed redundant top controls & clutter) and removed duplicate top Settings button
+            - Simplified, clean Settings screen keeping only essential everyday controls
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

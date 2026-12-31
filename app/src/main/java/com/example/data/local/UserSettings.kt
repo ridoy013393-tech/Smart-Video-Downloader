@@ -11,6 +11,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+data class CustomShortcut(
+    val id: String,
+    val label: String,
+    val url: String,
+    val colorHex: Long = 0xFF7C3AED
+)
+
 class UserSettings(context: Context) {
 
     private val prefs: SharedPreferences =
@@ -129,6 +136,9 @@ class UserSettings(context: Context) {
 
     private val _vaultedFilePaths = MutableStateFlow(loadStringSet(KEY_VAULTED_FILES))
     val vaultedFilePaths: StateFlow<Set<String>> = _vaultedFilePaths.asStateFlow()
+
+    private val _customShortcuts = MutableStateFlow(loadCustomShortcuts())
+    val customShortcuts: StateFlow<List<CustomShortcut>> = _customShortcuts.asStateFlow()
 
     private fun loadTheme(): AppTheme {
         val name = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name) ?: AppTheme.SYSTEM.name
@@ -412,6 +422,73 @@ class UserSettings(context: Context) {
         saveStringSet(KEY_VAULTED_FILES, updated)
     }
 
+    fun addCustomShortcut(label: String, url: String, colorHex: Long = 0xFF7C3AED): Boolean {
+        val cleanLabel = label.trim().take(18)
+        val cleanUrl = url.trim()
+        if (cleanLabel.isBlank() || cleanUrl.isBlank()) return false
+        if (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        val current = _customShortcuts.value
+        val existingFiltered = current.filterNot { it.url.equals(cleanUrl, ignoreCase = true) }
+        val newShortcut = CustomShortcut(
+            id = "custom_${System.currentTimeMillis()}_${existingFiltered.size}",
+            label = cleanLabel,
+            url = cleanUrl,
+            colorHex = colorHex
+        )
+        val updated = (existingFiltered + newShortcut).takeLast(MAX_CUSTOM_SHORTCUTS)
+        _customShortcuts.value = updated
+        saveCustomShortcuts(updated)
+        return true
+    }
+
+    fun removeCustomShortcut(id: String) {
+        val updated = _customShortcuts.value.filterNot { it.id == id }
+        _customShortcuts.value = updated
+        saveCustomShortcuts(updated)
+    }
+
+    private fun saveCustomShortcuts(items: List<CustomShortcut>) {
+        try {
+            val arr = JSONArray()
+            items.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("label", item.label)
+                        put("url", item.url)
+                        put("colorHex", item.colorHex)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_CUSTOM_SHORTCUTS, arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadCustomShortcuts(): List<CustomShortcut> {
+        val raw = prefs.getString(KEY_CUSTOM_SHORTCUTS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val label = obj.optString("label").trim()
+                    val url = obj.optString("url").trim()
+                    val colorHex = obj.optLong("colorHex", 0xFF7C3AED)
+                    if (id.isNotBlank() && label.isNotBlank() && url.isNotBlank()) {
+                        add(CustomShortcut(id = id, label = label, url = url, colorHex = colorHex))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun sha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
@@ -555,7 +632,9 @@ class UserSettings(context: Context) {
         private const val KEY_SEARCH_HISTORY = "search_history_json"
         private const val KEY_VAULT_PIN_HASH = "vault_pin_sha256"
         private const val KEY_VAULTED_FILES = "vaulted_file_paths_json"
+        private const val KEY_CUSTOM_SHORTCUTS = "custom_shortcuts_json"
         private const val MAX_WATCH_HISTORY = 50
         private const val MAX_SEARCH_HISTORY = 12
+        private const val MAX_CUSTOM_SHORTCUTS = 16
     }
 }

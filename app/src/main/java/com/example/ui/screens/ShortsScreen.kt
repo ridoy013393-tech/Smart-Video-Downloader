@@ -1,14 +1,30 @@
 package com.example.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,10 +37,13 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -37,13 +56,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -53,16 +80,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.remote.FeedUiState
 import com.example.data.remote.FeedVideoItem
+import com.example.service.MediaPlaybackService
+import com.example.service.YouTubeAudioKeepAliveService
 import com.example.ui.MainViewModel
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ElegantLavender
+import kotlinx.coroutines.delay
+
+private const val SHORTS_EMBED_ORIGIN = "https://www.youtube-nocookie.com"
 
 /**
- * Full-bleed vertical swipe Shorts / Reels feed backed by real YouTube short-form search results.
+ * Full-bleed vertical swipe Shorts / Reels feed with inline auto-playing YouTube Shorts.
+ * Plays directly inside each vertical page (never redirects to the main video player or audio mode).
  */
 @Composable
 fun ShortsScreen(
@@ -73,8 +110,14 @@ fun ShortsScreen(
     val haptic = LocalHapticFeedback.current
     val shortsState by viewModel.shortsFeedState.collectAsStateWithLifecycle()
     val favorites by viewModel.favoriteVideos.collectAsStateWithLifecycle()
+    var isMuted by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        // Ensure background audio mode or main video overlay never interferes with Shorts playback
+        YouTubeAudioKeepAliveService.stop(context)
+        YouTubeAudioKeepAliveService.isAudioModePreferred = false
+        MediaPlaybackService.instance?.pause()
+        viewModel.closeYouTubeCleanPlayer()
         viewModel.ensureShortsFeedLoaded()
     }
 
@@ -139,18 +182,18 @@ fun ShortsScreen(
                     val pagerState = rememberPagerState(pageCount = { videos.size })
                     VerticalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->
                         val item = videos[page]
                         val isFav = favorites.any { it.videoId == item.videoId }
+                        val isActivePage = pagerState.settledPage == page
                         ShortCardPage(
                             item = item,
                             indexLabel = "${page + 1}/${videos.size}",
+                            isActivePage = isActivePage,
+                            isMuted = isMuted,
                             isFavorite = isFav,
-                            onPlay = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.openYouTubeCleanPlayer(item.watchUrl, item)
-                            },
                             onToggleSave = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 viewModel.toggleFavoriteVideo(item)
@@ -164,11 +207,13 @@ fun ShortsScreen(
                                 )
                             },
                             onShare = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.watchUrl}")
+                                runCatching {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.watchUrl}")
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Short"))
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share Short"))
                             }
                         )
                     }
@@ -176,7 +221,7 @@ fun ShortsScreen(
             }
         }
 
-        // Top Floating Shorts Header
+        // Minimal floating Shorts top controls (Badge + Mute + Refresh)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,7 +233,7 @@ fun ShortsScreen(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
+                color = Color.Black.copy(alpha = 0.48f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
             ) {
                 Row(
@@ -210,24 +255,47 @@ fun ShortsScreen(
                 }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                modifier = Modifier.size(48.dp)
-            ) {
-                IconButton(
-                    onClick = { viewModel.refreshShortsFeed() },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("shorts_refresh_button")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.48f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Refresh Shorts",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("shorts_mute_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.48f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = { viewModel.refreshShortsFeed() },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("shorts_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh Shorts",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -238,19 +306,43 @@ fun ShortsScreen(
 private fun ShortCardPage(
     item: FeedVideoItem,
     indexLabel: String,
+    isActivePage: Boolean,
+    isMuted: Boolean,
     isFavorite: Boolean,
-    onPlay: () -> Unit,
     onToggleSave: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit
 ) {
+    var isPausedByUser by remember(item.videoId) { mutableStateOf(false) }
+    var isPlaying by remember(item.videoId) { mutableStateOf(false) }
+    var isBuffering by remember(item.videoId) { mutableStateOf(true) }
+    var hasEmbedError by remember(item.videoId) { mutableStateOf(false) }
+    var progressRatio by remember(item.videoId) { mutableFloatStateOf(0f) }
+    var flashIcon by remember(item.videoId) { mutableStateOf<ImageVector?>(null) }
+
+    LaunchedEffect(flashIcon) {
+        if (flashIcon != null) {
+            delay(550L)
+            flashIcon = null
+        }
+    }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage) {
+            isPlaying = false
+            isBuffering = true
+            isPausedByUser = false
+            progressRatio = 0f
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(onClick = onPlay)
+            .background(Color(0xFF07080D))
             .testTag("short_page_${item.videoId}")
     ) {
-        // Full-bleed background thumbnail
+        // Instant crisp thumbnail backdrop (stays visible until inline video starts playing)
         AsyncImage(
             model = item.thumbnailUrl,
             contentDescription = item.title,
@@ -258,39 +350,138 @@ private fun ShortCardPage(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Cinematic dark gradient overlays for high contrast readability
+        // Dedicated inline vertical YouTube Shorts player ONLY for the currently settled page
+        if (isActivePage && !hasEmbedError) {
+            InlineShortWebViewPlayer(
+                videoId = item.videoId,
+                shouldPlay = !isPausedByUser,
+                isMuted = isMuted,
+                onPlayingChanged = { playing ->
+                    isPlaying = playing
+                    if (playing) isBuffering = false
+                },
+                onBufferingChanged = { buffering ->
+                    isBuffering = buffering
+                },
+                onProgressChanged = { current, duration ->
+                    if (duration > 0f) {
+                        progressRatio = (current / duration).coerceIn(0f, 1f)
+                    }
+                },
+                onError = {
+                    hasEmbedError = true
+                    isBuffering = false
+                    isPlaying = false
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (isPlaying || isPausedByUser) 1f else 0f }
+            )
+        }
+
+        // Transparent tap layer for clean Play / Pause toggle (never redirects to main player)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (hasEmbedError) {
+                        hasEmbedError = false
+                        isPausedByUser = false
+                        isBuffering = true
+                    } else {
+                        isPausedByUser = !isPausedByUser
+                        flashIcon = if (isPausedByUser) Icons.Filled.Pause else Icons.Filled.PlayArrow
+                    }
+                }
+        )
+
+        // Top & bottom cinematic gradient scrim for crisp text legibility
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.45f),
-                            Color.Black.copy(alpha = 0.15f),
-                            Color.Black.copy(alpha = 0.35f),
-                            Color.Black.copy(alpha = 0.88f)
-                        )
+                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
                     )
                 )
         )
 
-        // Center crisp Play CTA
-        Surface(
-            onClick = onPlay,
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.56f),
-            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.4f)),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(74.dp)
+        // Subtle buffering spinner while loading the active Short
+        if (isActivePage && isBuffering && !isPausedByUser && !hasEmbedError) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.9f),
+                strokeWidth = 2.5.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(34.dp)
+            )
+        }
+
+        // Embed-error message with clean retry tap
+        if (hasEmbedError) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "এই শর্ট ভিডিওটি এখানে প্লে করা যাচ্ছে না",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "ডাউনলোড করুন অথবা পরের ভিডিওতে সোয়াইপ করুন",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        // Crisp Play/Pause state indicator on tap or when paused
+        AnimatedVisibility(
+            visible = isPausedByUser || flashIcon != null,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier.align(Alignment.Center)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Play Short",
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp)
-                )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                modifier = Modifier.size(72.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = flashIcon ?: Icons.Filled.PlayArrow,
+                        contentDescription = if (isPausedByUser) "Resume Short" else "Play/Pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
             }
         }
 
@@ -322,7 +513,7 @@ private fun ShortCardPage(
             )
         }
 
-        // Bottom-left metadata card
+        // Bottom-left metadata overlay
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -399,12 +590,297 @@ private fun ShortCardPage(
                 }
             }
         }
+
+        // Hairline bottom progress bar (GPU scaleX, zero layout thrash)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color.White.copy(alpha = 0.18f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = progressRatio.coerceIn(0f, 1f)
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+                    .background(Color(0xFFFF3B30))
+            )
+        }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun InlineShortWebViewPlayer(
+    videoId: String,
+    shouldPlay: Boolean,
+    isMuted: Boolean,
+    onPlayingChanged: (Boolean) -> Unit,
+    onBufferingChanged: (Boolean) -> Unit,
+    onProgressChanged: (Float, Float) -> Unit,
+    onError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
+    var isDisposed by remember(videoId) { mutableStateOf(false) }
+
+    val html = remember(videoId) { buildShortIFrameHtml(videoId) }
+
+    LaunchedEffect(shouldPlay, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val js = if (shouldPlay) "if(window.__shortPlay)window.__shortPlay();" else "if(window.__shortPause)window.__shortPause();"
+        wv.evaluateJavascript(js, null)
+    }
+
+    LaunchedEffect(isMuted, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val js = if (isMuted) "if(window.__shortMute)window.__shortMute();" else "if(window.__shortUnmute)window.__shortUnmute();"
+        wv.evaluateJavascript(js, null)
+    }
+
+    DisposableEffect(lifecycleOwner, videoId) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    wv.evaluateJavascript("if(window.__shortPause)window.__shortPause();", null)
+                    wv.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    wv.onResume()
+                    if (shouldPlay) {
+                        wv.evaluateJavascript("if(window.__shortPlay)window.__shortPlay();", null)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            isDisposed = true
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            webViewRef?.let { wv ->
+                try {
+                    wv.evaluateJavascript("if(window.__shortPause)window.__shortPause();", null)
+                    wv.loadUrl("about:blank")
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("ShortBridge")
+                    wv.onPause()
+                    wv.destroy()
+                } catch (_: Exception) {
+                }
+            }
+            webViewRef = null
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(android.graphics.Color.BLACK)
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                    } catch (_: Exception) {
+                    }
+                }
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    setSupportZoom(false)
+                    builtInZoomControls = false
+                    displayZoomControls = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                }
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val url = request?.url?.toString().orEmpty()
+                        return !url.startsWith(SHORTS_EMBED_ORIGIN)
+                    }
+                }
+                addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun onState(state: Int) {
+                            post {
+                                if (isDisposed) return@post
+                                when (state) {
+                                    1 -> {
+                                        onPlayingChanged(true)
+                                        onBufferingChanged(false)
+                                    }
+                                    2, 5 -> {
+                                        onPlayingChanged(false)
+                                        onBufferingChanged(false)
+                                    }
+                                    3, -1 -> {
+                                        onBufferingChanged(true)
+                                    }
+                                    0 -> {
+                                        // Seamless Shorts loop
+                                        evaluateJavascript("if(window.__shortReplay)window.__shortReplay();", null)
+                                    }
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onProgress(current: Float, duration: Float) {
+                            post {
+                                if (isDisposed) return@post
+                                onProgressChanged(current, duration)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onReady() {
+                            post {
+                                if (isDisposed) return@post
+                                onBufferingChanged(false)
+                                if (isMuted) {
+                                    evaluateJavascript("if(window.__shortMute)window.__shortMute();", null)
+                                } else {
+                                    evaluateJavascript("if(window.__shortUnmute)window.__shortUnmute();", null)
+                                }
+                                if (shouldPlay) {
+                                    evaluateJavascript("if(window.__shortPlay)window.__shortPlay();", null)
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onError(code: Int) {
+                            post {
+                                if (isDisposed) return@post
+                                onError()
+                            }
+                        }
+                    },
+                    "ShortBridge"
+                )
+                loadDataWithBaseURL(SHORTS_EMBED_ORIGIN, html, "text/html", "UTF-8", null)
+                webViewRef = this
+            }
+        }
+    )
+}
+
+private fun buildShortIFrameHtml(videoId: String): String {
+    val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    return """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+          <meta name="referrer" content="strict-origin-when-cross-origin" />
+          <style>
+            html, body {
+              margin: 0;
+              padding: 0;
+              width: 100%;
+              height: 100%;
+              background: #000000;
+              overflow: hidden;
+            }
+            #player {
+              position: fixed;
+              inset: 0;
+              width: 100%;
+              height: 100%;
+            }
+            iframe {
+              width: 100% !important;
+              height: 100% !important;
+              border: 0;
+            }
+          </style>
+        </head>
+        <body>
+          <div id="player"></div>
+          <script src="https://www.youtube.com/iframe_api"></script>
+          <script>
+            var p = null;
+            var timer = null;
+            function onYouTubeIframeAPIReady() {
+              p = new YT.Player('player', {
+                videoId: '$safeId',
+                host: 'https://www.youtube-nocookie.com',
+                playerVars: {
+                  autoplay: 1,
+                  controls: 0,
+                  rel: 0,
+                  modestbranding: 1,
+                  playsinline: 1,
+                  loop: 1,
+                  playlist: '$safeId',
+                  fs: 0,
+                  iv_load_policy: 3,
+                  disablekb: 1
+                },
+                events: {
+                  onReady: function() {
+                    try {
+                      if (window.ShortBridge) window.ShortBridge.onReady();
+                      if (p && p.playVideo) p.playVideo();
+                      if (timer) clearInterval(timer);
+                      timer = setInterval(function() {
+                        try {
+                          if (p && p.getCurrentTime && p.getDuration && window.ShortBridge) {
+                            window.ShortBridge.onProgress(Number(p.getCurrentTime()) || 0, Number(p.getDuration()) || 0);
+                          }
+                        } catch(e) {}
+                      }, 250);
+                    } catch(e) {}
+                  },
+                  onStateChange: function(e) {
+                    try {
+                      if (window.ShortBridge) window.ShortBridge.onState(e.data);
+                    } catch(err) {}
+                  },
+                  onError: function(e) {
+                    try {
+                      if (window.ShortBridge) window.ShortBridge.onError(e.data);
+                    } catch(err) {}
+                  }
+                }
+              });
+            }
+            window.__shortPlay = function() { try { if (p && p.playVideo) p.playVideo(); } catch(e) {} };
+            window.__shortPause = function() { try { if (p && p.pauseVideo) p.pauseVideo(); } catch(e) {} };
+            window.__shortReplay = function() { try { if (p) { p.seekTo(0, true); p.playVideo(); } } catch(e) {} };
+            window.__shortMute = function() { try { if (p && p.mute) p.mute(); } catch(e) {} };
+            window.__shortUnmute = function() { try { if (p && p.unMute) p.unMute(); } catch(e) {} };
+          </script>
+        </body>
+        </html>
+    """.trimIndent()
 }
 
 @Composable
 private fun ShortRailButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     iconTint: Color,
     onClick: () -> Unit

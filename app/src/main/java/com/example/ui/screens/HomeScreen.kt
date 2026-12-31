@@ -183,6 +183,7 @@ fun HomeScreen(
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     var showAiChatSheet by remember { mutableStateOf(false) }
     var showSavedSheet by remember { mutableStateOf(false) }
+    var showOthersSheet by remember { mutableStateOf(false) }
 
     val selectedFeedCategory by viewModel.selectedFeedCategory.collectAsStateWithLifecycle()
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
@@ -190,6 +191,7 @@ fun HomeScreen(
     val feedCustomQuery by viewModel.feedCustomQuery.collectAsStateWithLifecycle()
     val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+    val customShortcuts by viewModel.customShortcuts.collectAsStateWithLifecycle()
     val pendingShortcutAction by viewModel.pendingShortcutAction.collectAsStateWithLifecycle()
 
     val voiceSearchLauncher = rememberLauncherForActivityResult(
@@ -444,32 +446,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 1-Tap Live Theme Toggle (Sun in Dark / Moon in Light)
-                Surface(
-                    shape = CircleShape,
-                    color = ElegantDarkSurface,
-                    shadowElevation = if (isDark) 0.dp else 4.dp,
-                    border = BorderStroke(1.dp, ElegantDarkBorder),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            viewModel.setTheme(if (isDark) AppTheme.LIGHT else AppTheme.DARK)
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("home_theme_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                            contentDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode",
-                            tint = if (isDark) Color(0xFFFBBF24) else ElegantLavender,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-
-                // Download Queue Shortcut with Live Active Badge
+                // Download Queue Shortcut with Live Active Badge (Theme switcher lives in Settings for a cleaner Home bar)
                 Box(modifier = Modifier.size(48.dp)) {
                     Surface(
                         shape = CircleShape,
@@ -694,20 +671,37 @@ fun HomeScreen(
             )
         }
 
-        // 2. Colorful Site Shortcuts Row (Screenshot-inspired, opens In-App Browser)
+        // 2. Clean Scrollable Site Shortcuts Row (Built-ins + User Custom Shortcuts + Others)
         item(contentType = "shortcuts") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                shortcuts.forEach { shortcut ->
+                items(shortcuts, key = { it.id }) { shortcut ->
                     SiteShortcutTile(
                         shortcut = shortcut,
                         isDark = isDark,
                         onClick = { viewModel.openInAppBrowser(shortcut.url) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.width(62.dp)
+                    )
+                }
+
+                items(customShortcuts, key = { it.id }) { custom ->
+                    CustomSiteShortcutTile(
+                        shortcut = custom,
+                        isDark = isDark,
+                        onClick = { viewModel.openInAppBrowser(custom.url) },
+                        modifier = Modifier.width(62.dp)
+                    )
+                }
+
+                item(key = "shortcut_others") {
+                    SiteShortcutTile(
+                        shortcut = SiteShortcut(id = "others", label = "Others", url = ""),
+                        isDark = isDark,
+                        onClick = { showOthersSheet = true },
+                        modifier = Modifier.width(62.dp)
                     )
                 }
             }
@@ -1067,117 +1061,7 @@ fun HomeScreen(
             }
         }
 
-        // 4b. Slim 1-Row Quick Tools Strip (Saved + Batch Links + AI Assistant)
-        item(contentType = "quick_tools") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    onClick = { showSavedSheet = true },
-                    shape = RoundedCornerShape(12.dp),
-                    color = ElegantDarkSurface,
-                    border = BorderStroke(1.dp, ElegantDarkBorder.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .testTag("home_saved_videos_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Favorite,
-                            contentDescription = null,
-                            tint = Color(0xFFFF4D6D),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Saved",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ElegantTextPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { viewModel.openBatchDialog() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = ElegantDarkSurface,
-                    border = BorderStroke(1.dp, ElegantDarkBorder.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .testTag("home_batch_links_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Layers,
-                            contentDescription = null,
-                            tint = AccentCyan,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Batch",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ElegantTextPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { showAiChatSheet = true },
-                    shape = RoundedCornerShape(12.dp),
-                    color = ElegantDeepPlum.copy(alpha = if (isDark) 0.55f else 0.85f),
-                    border = BorderStroke(1.dp, ElegantLavender.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .testTag("home_ai_assistant_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = ElegantLavender,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "AI",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ElegantLavender,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
+        // Quick tools (Saved, Batch Links, AI Helper) moved inside "Others" sheet to keep Home ultra-clean.
 
         // 5. Analysis Result State
         when (val state = analysisState) {
@@ -1667,6 +1551,26 @@ fun HomeScreen(
             onDismiss = { showSavedSheet = false }
         )
     }
+
+    // Others & Custom Shortcuts Bottom Sheet
+    if (showOthersSheet) {
+        com.example.ui.components.OthersShortcutsBottomSheet(
+            customShortcuts = customShortcuts,
+            onAddShortcut = { label, url, colorHex ->
+                viewModel.addCustomShortcut(label, url, colorHex)
+            },
+            onRemoveShortcut = { id ->
+                viewModel.removeCustomShortcut(id)
+            },
+            onOpenUrl = { url ->
+                viewModel.openInAppBrowser(url)
+            },
+            onOpenSaved = { showSavedSheet = true },
+            onOpenBatch = { viewModel.openBatchDialog() },
+            onOpenAi = { showAiChatSheet = true },
+            onDismiss = { showOthersSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -1692,13 +1596,14 @@ private fun SiteShortcutTile(
             "instagram" -> Brush.linearGradient(
                 listOf(Color(0xFFF58529), Color(0xFFDD2A7B), Color(0xFF8134AF))
             )
+            "others" -> Brush.linearGradient(listOf(ElegantDeepPlum, ElegantDarkSurface))
             else -> Brush.linearGradient(listOf(ElegantLavender, AccentCyan))
         }
 
-        val borderColor = if (shortcut.id == "tiktok") {
-            Color(0xFF25F4EE).copy(alpha = 0.55f)
-        } else {
-            Color.Transparent
+        val borderColor = when (shortcut.id) {
+            "tiktok" -> Color(0xFF25F4EE).copy(alpha = 0.55f)
+            "others" -> ElegantLavender.copy(alpha = 0.55f)
+            else -> Color.Transparent
         }
 
         Surface(
@@ -1785,6 +1690,14 @@ private fun SiteShortcutTile(
                             modifier = Modifier.size(25.dp)
                         )
                     }
+                    "others" -> {
+                        Icon(
+                            imageVector = Icons.Filled.Layers,
+                            contentDescription = shortcut.label,
+                            tint = ElegantLavender,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
                     else -> {
                         Icon(
                             imageVector = Icons.Filled.Language,
@@ -1794,6 +1707,65 @@ private fun SiteShortcutTile(
                         )
                     }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = shortcut.label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp
+            ),
+            color = ElegantTextSecondary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CustomSiteShortcutTile(
+    shortcut: com.example.data.local.CustomShortcut,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accentColor = Color(shortcut.colorHex)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag("shortcut_${shortcut.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Transparent,
+            shadowElevation = if (isDark) 4.dp else 5.dp,
+            modifier = Modifier.size(52.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(accentColor, accentColor.copy(alpha = 0.72f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = shortcut.label.firstOrNull()?.uppercase() ?: "W",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 23.sp
+                    ),
+                    color = Color.White
+                )
             }
         }
 

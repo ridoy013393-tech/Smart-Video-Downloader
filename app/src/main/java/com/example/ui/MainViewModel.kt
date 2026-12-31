@@ -193,6 +193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteVideos: StateFlow<List<FeedVideoItem>> = app.userSettings.favoriteVideos
     val searchHistory: StateFlow<List<String>> = app.userSettings.searchHistory
     val vaultedFilePaths: StateFlow<Set<String>> = app.userSettings.vaultedFilePaths
+    val customShortcuts: StateFlow<List<com.example.data.local.CustomShortcut>> = app.userSettings.customShortcuts
 
     // Vertical Shorts Feed State
     private val _shortsFeedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
@@ -233,6 +234,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addFileToVault(path: String) = app.userSettings.addFileToVault(path)
     fun removeFileFromVault(path: String) = app.userSettings.removeFileFromVault(path)
 
+    fun addCustomShortcut(label: String, rawUrl: String, colorHex: Long = 0xFF7C3AED): Boolean {
+        val normalized = SmartInputRouter.ensureHttpScheme(rawUrl)
+        if (!SmartInputRouter.isSafeWebUrl(normalized)) return false
+        val host = android.net.Uri.parse(normalized).host.orEmpty()
+        if (host.isBlank() || !host.contains(".")) return false
+        return app.userSettings.addCustomShortcut(label, normalized, colorHex)
+    }
+
+    fun removeCustomShortcut(id: String) {
+        app.userSettings.removeCustomShortcut(id)
+    }
+
     fun ensureShortsFeedLoaded() {
         if (!shortsFeedLoaded) {
             shortsFeedLoaded = true
@@ -241,7 +254,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshShortsFeed() {
-        val shortsQuery = "bangla viral shorts trending 2026"
+        val queries = listOf(
+            "bangla funny #shorts",
+            "trending viral #shorts 2026",
+            "bangla status #shorts",
+            "amazing moments #shorts"
+        )
+        val shortsQuery = queries[kotlin.random.Random.nextInt(queries.size)]
         viewModelScope.launch {
             _shortsFeedState.value = FeedUiState.Loading
             val res = feedRepo.fetchVideos(
