@@ -215,7 +215,11 @@ fun SettingsScreen(
                 subtitle = "Free space by removing temporary files",
                 onClick = {
                     try {
-                        context.cacheDir.deleteRecursively()
+                        context.cacheDir.listFiles()?.forEach { child ->
+                            if (!child.name.startsWith("youtubedl")) {
+                                child.deleteRecursively()
+                            }
+                        }
                         Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
                     } catch (_: Exception) {
                         Toast.makeText(context, "Could not clear cache", Toast.LENGTH_SHORT).show()
@@ -242,12 +246,17 @@ fun SettingsScreen(
                 title = "Video Engine (On-Device)",
                 subtitle = when (val st = engineState) {
                     is com.example.data.remote.OnDeviceEngineState.Ready -> {
+                        val verText = if (st.version.isNotBlank() && !st.version.equals("built-in", true)) {
+                            "v${st.version}"
+                        } else {
+                            "Built-in"
+                        }
                         val extras = buildList {
                             if (st.hasFfmpeg) add("4K FFmpeg")
                             if (st.hasAria2c) add("16x aria2c")
                         }.joinToString(" • ")
-                        if (extras.isNotEmpty()) "v${st.version} • $extras • Tap to update"
-                        else "v${st.version} • Tap to update"
+                        if (extras.isNotEmpty()) "$verText • $extras • Tap to update"
+                        else "$verText • Tap to update"
                     }
                     is com.example.data.remote.OnDeviceEngineState.Initializing -> "Setting up phone engine..."
                     is com.example.data.remote.OnDeviceEngineState.Updating -> "Updating engine..."
@@ -298,7 +307,7 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(28.dp))
     }
 
     if (showVideoQualityDialog) {

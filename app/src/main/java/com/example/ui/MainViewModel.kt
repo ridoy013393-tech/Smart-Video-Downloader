@@ -654,7 +654,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             thumbnailHint = thumbnailHint
         )
         quickDownloadJob = viewModelScope.launch {
-            when (val result = videoRepo.analyzeVideoUrl(url = trimmed)) {
+            val result = kotlinx.coroutines.withTimeoutOrNull(38_000L) {
+                videoRepo.analyzeVideoUrl(url = trimmed)
+            }
+            when (result) {
                 is VideoAnalysisResult.Success -> {
                     val enriched = result.metadata.let { meta ->
                         meta.copy(
@@ -671,6 +674,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         titleHint = titleHint,
                         thumbnailHint = thumbnailHint,
                         message = result.userFriendlyMessage
+                    )
+                }
+                null -> {
+                    _quickDownloadState.value = QuickDownloadUiState.Error(
+                        url = trimmed,
+                        titleHint = titleHint,
+                        thumbnailHint = thumbnailHint,
+                        message = "সময় বেশি লাগছে — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
                     )
                 }
             }
@@ -1838,7 +1849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = com.example.data.remote.OnDeviceVideoEngine.updateEngine(app)
             result.fold(
                 onSuccess = { msg -> onResult(msg) },
-                onFailure = { err -> onResult("Update failed: ${err.localizedMessage ?: "Try again"}") }
+                onFailure = { err -> onResult(err.localizedMessage ?: "Built-in engine is active. Try updating later.") }
             )
         }
     }

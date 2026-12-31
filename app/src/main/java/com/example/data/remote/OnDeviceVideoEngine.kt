@@ -80,7 +80,7 @@ object OnDeviceVideoEngine {
     private var aria2cReady = false
 
     @Volatile
-    private var currentVersion: String = "built-in"
+    private var currentVersion: String = ""
 
     private val _engineState = MutableStateFlow<OnDeviceEngineState>(OnDeviceEngineState.Idle)
     val engineState: StateFlow<OnDeviceEngineState> = _engineState.asStateFlow()
@@ -91,6 +91,17 @@ object OnDeviceVideoEngine {
     )
     private val simplePercentRegex = Regex("""\[download\]\s+(\d+(?:\.\d+)?)%""")
     private val mergingRegex = Regex("""\[(Merger|ffmpeg|ExtractAudio|Fixup|VideoConvertor)\]""", RegexOption.IGNORE_CASE)
+
+    private fun resolveInstalledVersion(appContext: Context): String {
+        return try {
+            val v1 = YoutubeDL.getInstance().versionName(appContext)?.trim().orEmpty()
+            if (v1.isNotBlank() && !v1.equals("null", ignoreCase = true)) return v1
+            val v2 = YoutubeDL.getInstance().version(appContext)?.trim().orEmpty()
+            if (v2.isNotBlank() && !v2.equals("null", ignoreCase = true)) v2 else ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
 
     /**
      * Thread-safe, lazy initialization of embedded Python/yt-dlp, FFmpeg, and aria2c binaries.
@@ -124,18 +135,14 @@ object OnDeviceVideoEngine {
                     aria2cReady = false
                 }
 
-                currentVersion = try {
-                    YoutubeDL.getInstance().version(appContext)?.takeIf { it.isNotBlank() } ?: "built-in"
-                } catch (_: Throwable) {
-                    "built-in"
-                }
+                currentVersion = resolveInstalledVersion(appContext)
 
                 _engineState.value = OnDeviceEngineState.Ready(
                     version = currentVersion,
                     hasFfmpeg = ffmpegReady,
                     hasAria2c = aria2cReady
                 )
-                Log.i(TAG, "On-device engine ready (yt-dlp=$currentVersion, ffmpeg=$ffmpegReady, aria2c=$aria2cReady)")
+                Log.i(TAG, "On-device engine ready (yt-dlp='${currentVersion.ifBlank { "built-in" }}', ffmpeg=$ffmpegReady, aria2c=$aria2cReady)")
                 true
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to initialize on-device yt-dlp engine", e)
@@ -147,43 +154,58 @@ object OnDeviceVideoEngine {
 
     /**
      * Updates the embedded yt-dlp binary directly from official releases so platform changes
-     * never break downloads.
+     * never break downloads. Falls back gracefully if GitHub API is unreachable or rate-limited.
      */
     suspend fun updateEngine(context: Context): Result<String> = withContext(Dispatchers.IO) {
         updateMutex.withLock {
             val appContext = context.applicationContext
+            if (!com.example.util.NetworkHelper.isNetworkAvailable(appContext)) {
+                return@withContext Result.failure(IllegalStateException("No internet connection. Built-in engine stays active."))
+            }
             if (!ensureInitialized(appContext)) {
                 return@withContext Result.failure(IllegalStateException("Video engine could not be initialized."))
             }
 
             _engineState.value = OnDeviceEngineState.Updating
-            try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, UpdateChannel.STABLE)
-                currentVersion = try {
-                    YoutubeDL.getInstance().version(appContext)?.takeIf { it.isNotBlank() } ?: currentVersion
-                } catch (_: Throwable) {
-                    currentVersion
+            var lastError: Throwable? = null
+            val channels = listOf(UpdateChannel.STABLE, UpdateChannel.NIGHTLY)
+
+            for (channel in channels) {
+                try {
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, channel)
+                    val refreshed = resolveInstalledVersion(appContext)
+                    if (refreshed.isNotBlank()) currentVersion = refreshed
+                    _engineState.value = OnDeviceEngineState.Ready(
+                        version = currentVersion,
+                        hasFfmpeg = ffmpegReady,
+                        hasAria2c = aria2cReady
+                    )
+                    val verLabel = if (currentVersion.isNotBlank()) " (v$currentVersion)" else ""
+                    val msg = when (status) {
+                        UpdateStatus.DONE -> "Engine updated successfully$verLabel"
+                        UpdateStatus.ALREADY_UP_TO_DATE -> "Engine is already up to date$verLabel"
+                        else -> "Engine is ready$verLabel"
+                    }
+                    return@withContext Result.success(msg)
+                } catch (e: Throwable) {
+                    lastError = e
+                    Log.w(TAG, "yt-dlp update failed on $channel: ${e.message} / ${e.cause?.message}")
                 }
-                _engineState.value = OnDeviceEngineState.Ready(
-                    version = currentVersion,
-                    hasFfmpeg = ffmpegReady,
-                    hasAria2c = aria2cReady
-                )
-                val msg = when (status) {
-                    UpdateStatus.DONE -> "Engine updated to v$currentVersion"
-                    UpdateStatus.ALREADY_UP_TO_DATE -> "Engine is already up to date (v$currentVersion)"
-                    else -> "Engine ready (v$currentVersion)"
-                }
-                Result.success(msg)
-            } catch (e: Throwable) {
-                Log.e(TAG, "Failed to update yt-dlp", e)
-                _engineState.value = OnDeviceEngineState.Ready(
-                    version = currentVersion,
-                    hasFfmpeg = ffmpegReady,
-                    hasAria2c = aria2cReady
-                )
-                Result.failure(e)
             }
+
+            _engineState.value = OnDeviceEngineState.Ready(
+                version = currentVersion,
+                hasFfmpeg = ffmpegReady,
+                hasAria2c = aria2cReady
+            )
+            val detail = lastError?.cause?.message?.takeIf { it.isNotBlank() }
+                ?: lastError?.message?.takeIf { it.isNotBlank() && !it.equals("failed to update youtube-dl", true) }
+            val friendly = if (detail != null) {
+                "Could not update right now ($detail). Built-in engine is still active."
+            } else {
+                "GitHub update unavailable right now. Built-in engine is active and ready."
+            }
+            Result.failure(IllegalStateException(friendly))
         }
     }
 
@@ -202,6 +224,9 @@ object OnDeviceVideoEngine {
     /**
      * Extracts full video metadata and all available qualities (144p -> 1080p -> 2K -> 4K -> 8K + Audio)
      * directly on the phone using the user's own IP address (no external server).
+     *
+     * Uses strict timeouts, IPv4 preference, and automatic process cleanup so the resolution picker
+     * can never hang indefinitely on slow mobile networks or YouTube JS challenges.
      */
     suspend fun extractMetadata(
         context: Context,
@@ -211,35 +236,99 @@ object OnDeviceVideoEngine {
     ): VideoMetadata? = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
         if (!isSafeHttpUrl(cleanUrl)) return@withContext null
-        if (!ensureInitialized(context)) return@withContext null
 
-        val processId = "meta_${System.currentTimeMillis()}"
-        try {
-            val request = YoutubeDLRequest(cleanUrl).apply {
-                addOption("--dump-single-json")
-                addOption("--no-playlist")
-                addOption("--no-warnings")
-                addOption("--no-check-certificates")
-                addOption("--geo-bypass")
-                addOption("--socket-timeout", "20")
-                addOption("--user-agent", CentralApiConfig.USER_AGENT)
-                if (!refererUrl.isNullOrBlank() && isSafeHttpUrl(refererUrl)) {
-                    addOption("--referer", refererUrl)
-                }
-                if (!cookieHeader.isNullOrBlank()) {
-                    addOption("--add-header", "Cookie:$cookieHeader")
-                }
+        val ready = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+            ensureInitialized(context)
+        } ?: false
+        if (!ready) return@withContext null
+
+        val lowerUrl = cleanUrl.lowercase(Locale.ROOT)
+        val isYouTube = lowerUrl.contains("youtube.com") || lowerUrl.contains("youtu.be")
+
+        // Stage 1: Full-quality extraction (supports 1080p, 1440p 2K, 2160p 4K, 4320p 8K + 60fps)
+        val stage1 = runMetadataExtractionAttempt(
+            url = cleanUrl,
+            refererUrl = refererUrl,
+            cookieHeader = cookieHeader,
+            timeoutMs = if (isYouTube) 18_000L else 16_000L,
+            extraArgs = emptyList()
+        )
+        if (stage1 != null && stage1.availableFormats.isNotEmpty()) {
+            return@withContext stage1
+        }
+
+        // Stage 2 (YouTube fast fallback): Skip JS solver overhead using mobile/TV API clients (~2–5s)
+        if (isYouTube) {
+            val stage2 = runMetadataExtractionAttempt(
+                url = cleanUrl,
+                refererUrl = refererUrl,
+                cookieHeader = cookieHeader,
+                timeoutMs = 12_000L,
+                extraArgs = listOf("--extractor-args", "youtube:player_client=android_vr,android,ios,mweb")
+            )
+            if (stage2 != null && stage2.availableFormats.isNotEmpty()) {
+                return@withContext stage2
             }
+        }
 
-            val response = YoutubeDL.getInstance().execute(request, processId = processId)
-            val jsonOutput = response.out.trim()
-            if (jsonOutput.isBlank()) return@withContext null
+        null
+    }
 
-            val jsonLine = jsonOutput.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: jsonOutput
-            parseYtDlpJson(cleanUrl, jsonLine)
+    private suspend fun runMetadataExtractionAttempt(
+        url: String,
+        refererUrl: String?,
+        cookieHeader: String?,
+        timeoutMs: Long,
+        extraArgs: List<String>
+    ): VideoMetadata? {
+        val processId = "meta_${System.nanoTime()}"
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                val request = YoutubeDLRequest(url).apply {
+                    addOption("--dump-single-json")
+                    addOption("--skip-download")
+                    addOption("--no-playlist")
+                    addOption("--no-warnings")
+                    addOption("--no-check-certificates")
+                    addOption("--no-check-formats")
+                    addOption("--geo-bypass")
+                    addOption("--force-ipv4")
+                    addOption("--retries", "2")
+                    addOption("--socket-timeout", "10")
+                    addOption("--user-agent", CentralApiConfig.USER_AGENT)
+                    if (!refererUrl.isNullOrBlank() && isSafeHttpUrl(refererUrl)) {
+                        addOption("--referer", refererUrl)
+                    }
+                    if (!cookieHeader.isNullOrBlank()) {
+                        addOption("--add-header", "Cookie:$cookieHeader")
+                    }
+                    var i = 0
+                    while (i < extraArgs.size) {
+                        if (i + 1 < extraArgs.size) {
+                            addOption(extraArgs[i], extraArgs[i + 1])
+                            i += 2
+                        } else {
+                            addOption(extraArgs[i])
+                            i += 1
+                        }
+                    }
+                }
+
+                val response = YoutubeDL.getInstance().execute(request, processId = processId)
+                val jsonOutput = response.out.trim()
+                if (jsonOutput.isBlank()) return@withTimeoutOrNull null
+
+                val jsonLine = jsonOutput.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: jsonOutput
+                parseYtDlpJson(url, jsonLine)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            cancelProcess(processId)
+            throw e
         } catch (e: Throwable) {
-            Log.w(TAG, "On-device extraction failed for $cleanUrl: ${e.message}")
+            Log.w(TAG, "On-device extraction attempt failed for $url: ${e.message}")
             null
+        } finally {
+            cancelProcess(processId)
         }
     }
 
@@ -286,6 +375,7 @@ object OnDeviceVideoEngine {
             addOption("--no-warnings")
             addOption("--no-check-certificates")
             addOption("--geo-bypass")
+            addOption("--force-ipv4")
             addOption("--newline")
             addOption("--retries", "10")
             addOption("--fragment-retries", "10")
@@ -414,16 +504,22 @@ object OnDeviceVideoEngine {
         videoFile: File,
         audioFile: File,
         outputFile: File
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!videoFile.exists() || videoFile.length() <= 0L) return@withContext false
-        if (!audioFile.exists() || audioFile.length() <= 0L) return@withContext false
-        if (!ensureInitialized(context) || !ffmpegReady) return@withContext false
+    ): File? = withContext(Dispatchers.IO) {
+        if (!videoFile.exists() || videoFile.length() <= 0L) return@withContext null
+        if (!audioFile.exists() || audioFile.length() <= 0L) return@withContext null
+        if (!ensureInitialized(context) || !ffmpegReady) return@withContext null
 
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val ffmpegBin = File(nativeDir, "libffmpeg.so")
-        if (!ffmpegBin.exists()) return@withContext false
+        if (!ffmpegBin.exists()) return@withContext null
 
-        val tempOut = File(outputFile.parentFile ?: context.cacheDir, "ffmux_${System.currentTimeMillis()}.mp4")
+        val parentDir = outputFile.parentFile ?: context.cacheDir
+        val mp4Output = if (outputFile.extension.equals("mp4", ignoreCase = true)) {
+            outputFile
+        } else {
+            File(parentDir, "${outputFile.nameWithoutExtension}.mp4")
+        }
+        val tempOut = File(parentDir, "ffmux_${System.currentTimeMillis()}.mp4")
         val ffmpegLibDir = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
         val pythonLibDir = File(context.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib")
 
@@ -450,8 +546,8 @@ object OnDeviceVideoEngine {
             tempOut.absolutePath
         )
 
-        if (runFfmpegCommand(copyCmd, ldPath, tempOut, outputFile)) {
-            return@withContext true
+        if (runFfmpegCommand(copyCmd, ldPath, tempOut, mp4Output)) {
+            return@withContext mp4Output
         }
 
         // Attempt 2: Keep 4K video untouched (-c:v copy) and convert Opus/Vorbis audio to universal AAC
@@ -469,12 +565,13 @@ object OnDeviceVideoEngine {
             tempOut.absolutePath
         )
 
-        if (runFfmpegCommand(aacCmd, ldPath, tempOut, outputFile)) {
-            return@withContext true
+        if (runFfmpegCommand(aacCmd, ldPath, tempOut, mp4Output)) {
+            return@withContext mp4Output
         }
 
         // Attempt 3: Universal MKV container copy (handles AV1/VP9 + Opus 4K/8K effortlessly)
-        val mkvTemp = File(outputFile.parentFile ?: context.cacheDir, "ffmux_${System.currentTimeMillis()}.mkv")
+        val mkvOutput = File(parentDir, "${outputFile.nameWithoutExtension}.mkv")
+        val mkvTemp = File(parentDir, "ffmux_${System.currentTimeMillis()}.mkv")
         val mkvCmd = listOf(
             ffmpegBin.absolutePath,
             "-y",
@@ -486,11 +583,11 @@ object OnDeviceVideoEngine {
             mkvTemp.absolutePath
         )
 
-        if (runFfmpegCommand(mkvCmd, ldPath, mkvTemp, outputFile)) {
-            return@withContext true
+        if (runFfmpegCommand(mkvCmd, ldPath, mkvTemp, mkvOutput)) {
+            return@withContext mkvOutput
         }
 
-        false
+        null
     }
 
     private fun runFfmpegCommand(

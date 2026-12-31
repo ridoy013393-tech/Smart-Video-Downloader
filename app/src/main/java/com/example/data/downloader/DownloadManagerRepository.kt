@@ -1027,21 +1027,26 @@ class DownloadManagerRepository(
 
             // Prefer bundled FFmpeg for lossless 1080p / 2K / 4K / VP9 / AV1 / Opus merging,
             // with native Android MediaMuxer as instant backup.
-            val ffmpegMerged = OnDeviceVideoEngine.muxWithFfmpeg(context, tempVideo, tempAudio, targetFile)
-            val muxSuccess = if (ffmpegMerged) {
-                true
+            val ffmpegOutput = OnDeviceVideoEngine.muxWithFfmpeg(context, tempVideo, tempAudio, targetFile)
+            val resolvedOutput = if (ffmpegOutput != null && ffmpegOutput.exists() && ffmpegOutput.length() > 0L) {
+                ffmpegOutput
             } else {
-                MediaMuxerHelper.muxVideoAndAudio(tempVideo, tempAudio, targetFile)
-            }
-            if (!muxSuccess) {
-                if (tempVideo.exists() && tempVideo.length() > 0) {
+                val muxSuccess = MediaMuxerHelper.muxVideoAndAudio(tempVideo, tempAudio, targetFile)
+                if (!muxSuccess && tempVideo.exists() && tempVideo.length() > 0) {
                     if (targetFile.exists()) targetFile.delete()
                     tempVideo.copyTo(targetFile, overwrite = true)
                 }
+                targetFile
             }
 
-            val finalLength = if (targetFile.exists() && targetFile.length() > 0) targetFile.length() else estimatedTotalBytes
-            finalizeDownloadCompletion(downloadId, entity, targetFile, finalLength)
+            val finalExt = resolvedOutput.extension.ifBlank { entity.format }
+            val finalLength = if (resolvedOutput.exists() && resolvedOutput.length() > 0) resolvedOutput.length() else estimatedTotalBytes
+            finalizeDownloadCompletion(
+                downloadId = downloadId,
+                entity = entity.copy(format = finalExt, filePath = resolvedOutput.absolutePath),
+                targetFile = resolvedOutput,
+                finalBytes = finalLength
+            )
 
         } catch (e: CancellationException) {
             val currentStatus = downloadDao.getDownloadByIdOnce(downloadId)?.status

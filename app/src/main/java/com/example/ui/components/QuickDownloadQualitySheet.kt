@@ -232,6 +232,21 @@ fun QuickDownloadQualitySheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = secondaryText
                         )
+                        Text(
+                            text = "ফোনের ইঞ্জিন থেকে সর্বোচ্চ 4K কোয়ালিটি চেক করা হচ্ছে",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryText.copy(alpha = 0.8f),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        androidx.compose.material3.TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("quick_download_cancel_loading_btn")
+                        ) {
+                            Text("বাতিল করুন", color = secondaryText, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
 
@@ -447,7 +462,13 @@ private fun QualityDownloadRow(
                             color = accent.copy(alpha = 0.18f)
                         ) {
                             Text(
-                                text = if (resNumber >= 1080) "FHD" else "HD",
+                                text = when {
+                                    resNumber >= 4320 -> "8K"
+                                    resNumber >= 2160 -> "4K"
+                                    resNumber >= 1440 -> "2K"
+                                    resNumber >= 1080 -> "FHD"
+                                    else -> "HD"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 9.5.sp
@@ -496,6 +517,7 @@ private fun QualityDownloadRow(
 
 private fun parseResolutionNumber(label: String): Int {
     val lower = label.lowercase()
+    if ("8k" in lower || "4320" in lower) return 4320
     if ("4k" in lower || "2160" in lower) return 2160
     if ("2k" in lower || "1440" in lower) return 1440
     return Regex("""(\d{3,4})\s*p""").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()
