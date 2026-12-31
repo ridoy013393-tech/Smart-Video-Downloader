@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
@@ -187,6 +189,8 @@ fun HomeScreen(
     val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
     val feedCustomQuery by viewModel.feedCustomQuery.collectAsStateWithLifecycle()
     val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+    val pendingShortcutAction by viewModel.pendingShortcutAction.collectAsStateWithLifecycle()
 
     val voiceSearchLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -200,6 +204,29 @@ fun HomeScreen(
             if (spoken.isNotBlank()) {
                 viewModel.onInputUrlChange(spoken)
                 viewModel.searchInHomeFeed(spoken)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingShortcutAction) {
+        if (pendingShortcutAction == "com.example.action.SHORTCUT_VOICE_SEARCH") {
+            viewModel.consumeShortcutAction()
+            try {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "গান বা ভিডিওর নাম বলুন...")
+                }
+                voiceSearchLauncher.launch(intent)
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "আপনার ফোনে ভয়েস সার্চ সাপোর্ট করছে না।",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -488,6 +515,87 @@ fun HomeScreen(
                                 color = ElegantDarkBg,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (searchHistory.isNotEmpty() && inputUrl.isBlank() && isOmniboxFocused) {
+            item(contentType = "search_history_chips") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = null,
+                                tint = ElegantTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "সাম্প্রতিক সার্চ",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = ElegantTextSecondary
+                            )
+                        }
+                        Text(
+                            text = "সব মুছুন",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ElegantLavender,
+                            modifier = Modifier
+                                .clickable { viewModel.clearSearchHistory() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(searchHistory, key = { "sh_$it" }) { q ->
+                            Surface(
+                                shape = CircleShape,
+                                color = ElegantDarkSurface,
+                                border = BorderStroke(1.dp, ElegantDarkBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clickable {
+                                            keyboardController?.hide()
+                                            viewModel.onInputUrlChange(q)
+                                            viewModel.searchInHomeFeed(q)
+                                        }
+                                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = q,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ElegantTextPrimary,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove search",
+                                        tint = ElegantTextMuted,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { viewModel.removeSearchHistory(q) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

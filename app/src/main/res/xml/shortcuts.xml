@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="voice_search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_VOICE_SEARCH"
+            android:targetPackage="com.aistudio.videodownloader.svdapp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shorts_feed"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_shorts_short"
+        android:shortcutLongLabel="@string/shortcut_shorts_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_SHORTS"
+            android:targetPackage="com.aistudio.videodownloader.svdapp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="downloads_queue"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_queue_short"
+        android:shortcutLongLabel="@string/shortcut_queue_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_QUEUE"
+            android:targetPackage="com.aistudio.videodownloader.svdapp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

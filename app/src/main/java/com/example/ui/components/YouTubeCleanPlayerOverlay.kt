@@ -229,6 +229,9 @@ fun YouTubeCleanPlayerOverlay(
     onClose: () -> Unit,
     onDownloadClick: (String) -> Unit,
     onOpenInBrowser: (String) -> Unit,
+    isMinimized: Boolean = false,
+    onMinimize: () -> Unit = onClose,
+    onRestore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -648,14 +651,14 @@ fun YouTubeCleanPlayerOverlay(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !isMinimized) {
         when {
             showSettingsDialog -> showSettingsDialog = false
             showSleepTimerDialog -> showSleepTimerDialog = false
             showQualityDialog -> showQualityDialog = false
             showCommentsSheet -> showCommentsSheet = false
             isFullscreen -> applyFullscreen(false)
-            else -> onClose()
+            else -> onMinimize()
         }
     }
 
@@ -685,18 +688,25 @@ fun YouTubeCleanPlayerOverlay(
 
     Box(
         modifier = modifier
-            .fillMaxSize()
-            .background(YtStageBg)
+            .then(
+                if (isMinimized) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .background(YtStageBg)
+                }
+            )
             .testTag("youtube_clean_player_overlay")
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .then(
-                    if (isFullscreen) {
-                        Modifier
-                    } else {
-                        Modifier
+                    when {
+                        isMinimized -> Modifier.size(1.dp).alpha(0f)
+                        isFullscreen -> Modifier.fillMaxSize()
+                        else -> Modifier
+                            .fillMaxSize()
                             .background(Color.Black)
                             .statusBarsPadding()
                             .background(YtStageBg)
@@ -1438,7 +1448,7 @@ fun YouTubeCleanPlayerOverlay(
                                     IconButton(
                                         onClick = {
                                             controlsInteractionTick += 1
-                                            if (isFullscreen) applyFullscreen(false) else onClose()
+                                            if (isFullscreen) applyFullscreen(false) else onMinimize()
                                         },
                                         modifier = Modifier
                                             .size(48.dp)
@@ -1446,7 +1456,7 @@ fun YouTubeCleanPlayerOverlay(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.KeyboardArrowDown,
-                                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Close player",
+                                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Minimize player",
                                             tint = Color.White,
                                             modifier = Modifier.size(28.dp)
                                         )
@@ -1900,7 +1910,7 @@ fun YouTubeCleanPlayerOverlay(
                     // Minimal floating controls when Audio Mode is active (video overlay hidden)
                     if (isAudioOnly && !isFullscreen) {
                         IconButton(
-                            onClick = onClose,
+                            onClick = onMinimize,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(4.dp)
@@ -1908,7 +1918,7 @@ fun YouTubeCleanPlayerOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Close player",
+                                contentDescription = "Minimize player",
                                 tint = Color.White,
                                 modifier = Modifier.size(26.dp)
                             )
@@ -1918,7 +1928,7 @@ fun YouTubeCleanPlayerOverlay(
             }
 
             // Scrollable Screenshot-Style Watch Page: Title -> Handle/Stats -> Avatar/Pill/Icons -> Comments -> Up Next Feed
-            if (!isFullscreen && videoId != null) {
+            if (!isFullscreen && !isMinimized && videoId != null) {
                 val upNextVideos = remember(relatedVideos, videoId) {
                     relatedVideos.filter { it.videoId != videoId }
                 }
@@ -2053,7 +2063,7 @@ fun YouTubeCleanPlayerOverlay(
         }
 
         // Sleek floating bottom-right circular Audio Mode button (exact screenshot silhouette)
-        if (!isFullscreen && !showCommentsSheet && videoId != null) {
+        if (!isFullscreen && !isMinimized && !showCommentsSheet && videoId != null) {
             Surface(
                 onClick = { toggleAudioOnlyMode() },
                 shape = CircleShape,
@@ -2083,7 +2093,7 @@ fun YouTubeCleanPlayerOverlay(
 
         // Slide-up Real Comments Sheet Panel
         AnimatedVisibility(
-            visible = showCommentsSheet && !isFullscreen,
+            visible = showCommentsSheet && !isFullscreen && !isMinimized,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
             modifier = Modifier
@@ -2098,6 +2108,135 @@ fun YouTubeCleanPlayerOverlay(
                 onRetry = { loadCommentsIfNeeded(force = true) },
                 onClose = { showCommentsSheet = false }
             )
+        }
+
+        // Sleek Floating Mini Player Bar (when minimized — WebView keeps playing seamlessly!)
+        if (isMinimized) {
+            val miniFraction = if (durationSeconds > 0f) {
+                (currentSeconds / durationSeconds).coerceIn(0f, 1f)
+            } else 0f
+            Surface(
+                onClick = onRestore,
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xF2151722),
+                shadowElevation = 14.dp,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .testTag("yt_mini_player_bar")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 78.dp, height = 46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black)
+                        ) {
+                            if (displayThumb.isNotBlank()) {
+                                AsyncImage(
+                                    model = displayThumb,
+                                    contentDescription = displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (isAudioOnly) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Headphones,
+                                        contentDescription = null,
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayTitle,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isAudioOnly) "Audio Mode • $displayAuthor" else displayAuthor,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isAudioOnly) Color(0xFF4ADE80) else YtTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { execJs("if (window.__ytPlayPause) window.__ytPlayPause();") },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("yt_mini_play_pause_btn")
+                        ) {
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("yt_mini_close_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close mini player",
+                                tint = YtTextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    // Hairline YouTube-red playback progress bar along bottom edge
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(miniFraction)
+                                .height(2.5.dp)
+                                .background(Color(0xFFFF0033))
+                        )
+                    }
+                }
+            }
         }
     }
 

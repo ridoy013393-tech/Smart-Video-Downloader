@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +100,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun MediaLibraryScreen(
     onPlayTrack: (MediaTrack, List<MediaTrack>) -> Unit,
+    vaultedPaths: Set<String> = emptySet(),
+    hasVaultPin: () -> Boolean = { false },
+    onSetVaultPin: (String) -> Unit = {},
+    onVerifyVaultPin: (String) -> Boolean = { false },
+    onAddFileToVault: (String) -> Unit = {},
+    onRemoveFileFromVault: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -108,6 +119,8 @@ fun MediaLibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchExpanded by remember { mutableStateOf(false) }
     var selectedFolderFilter by remember { mutableStateOf<String?>(null) }
+    var showVaultDialog by remember { mutableStateOf(false) }
+    var toolTargetTrack by remember { mutableStateOf<MediaTrack?>(null) }
 
     suspend fun performScan() {
         isScanning = true
@@ -139,12 +152,18 @@ fun MediaLibraryScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val currentList = remember(selectedTab, audioTracks, videoTracks, searchQuery, selectedFolderFilter) {
+    val vaultKeyOf: (MediaTrack) -> String = { it.filePath?.takeIf { p -> p.isNotBlank() } ?: it.mediaUri.toString() }
+
+    val vaultTracks = remember(audioTracks, videoTracks, vaultedPaths) {
+        (audioTracks + videoTracks).filter { vaultedPaths.contains(vaultKeyOf(it)) }
+    }
+
+    val currentList = remember(selectedTab, audioTracks, videoTracks, searchQuery, selectedFolderFilter, vaultedPaths) {
         val baseList = when (selectedTab) {
             0 -> audioTracks
             1 -> videoTracks
             else -> audioTracks + videoTracks
-        }
+        }.filterNot { vaultedPaths.contains(vaultKeyOf(it)) }
         baseList.filter { track ->
             val matchSearch = searchQuery.isBlank() ||
                 track.title.contains(searchQuery, ignoreCase = true) ||
@@ -154,8 +173,12 @@ fun MediaLibraryScreen(
         }
     }
 
-    val folders = remember(audioTracks, videoTracks) {
-        (audioTracks + videoTracks).map { it.folderName }.distinct().sorted()
+    val folders = remember(audioTracks, videoTracks, vaultedPaths) {
+        (audioTracks + videoTracks)
+            .filterNot { vaultedPaths.contains(vaultKeyOf(it)) }
+            .map { it.folderName }
+            .distinct()
+            .sorted()
     }
 
     Column(
@@ -354,6 +377,30 @@ fun MediaLibraryScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (vaultTracks.isNotEmpty()) ElegantDeepPlum else ElegantDarkCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (vaultTracks.isNotEmpty()) ElegantLavender.copy(alpha = 0.5f) else ElegantDarkBorder
+                        ),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showVaultDialog = true },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("open_private_vault_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Private Vault",
+                                tint = ElegantLavender,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
 
@@ -588,6 +635,57 @@ fun MediaLibraryScreen(
 
                             Spacer(modifier = Modifier.width(10.dp))
 
+                            var menuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Media options",
+                                        tint = ElegantTextSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (track.mediaType == MediaType.VIDEO) "অডিও বের করুন / ট্রিম" else "অডিও ট্রিম করুন")
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.ContentCut, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            toolTargetTrack = track
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("প্রাইভেট ভল্টে লক করুন") },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Lock, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            if (!hasVaultPin()) {
+                                                showVaultDialog = true
+                                            } else {
+                                                onAddFileToVault(vaultKeyOf(track))
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "ফাইলটি প্রাইভেট ভল্টে লুকানো হয়েছে",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
                             IconButton(
                                 onClick = { onPlayTrack(track, currentList) },
                                 modifier = Modifier
@@ -608,5 +706,34 @@ fun MediaLibraryScreen(
                 item { Spacer(modifier = Modifier.height(20.dp)) }
             }
         }
+    }
+
+    if (showVaultDialog) {
+        com.example.ui.components.PrivateVaultDialog(
+            hasPin = hasVaultPin(),
+            vaultTracks = vaultTracks,
+            onSetPin = onSetVaultPin,
+            onVerifyPin = onVerifyVaultPin,
+            onPlayTrack = { t -> onPlayTrack(t, listOf(t)) },
+            onRestoreTrack = { t ->
+                onRemoveFileFromVault(vaultKeyOf(t))
+                android.widget.Toast.makeText(
+                    context,
+                    "ফাইলটি ভল্ট থেকে ফেরত আনা হয়েছে",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { showVaultDialog = false }
+        )
+    }
+
+    toolTargetTrack?.let { target ->
+        com.example.ui.components.MediaToolsDialog(
+            track = target,
+            onCompleted = {
+                coroutineScope.launch { performScan() }
+            },
+            onDismiss = { toolTargetTrack = null }
+        )
     }
 }

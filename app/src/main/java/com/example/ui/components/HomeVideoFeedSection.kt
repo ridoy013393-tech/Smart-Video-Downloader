@@ -1,6 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -477,7 +484,23 @@ fun FeedVideoCard(
 
 @Composable
 fun FeedLoadingSkeletonCard(modifier: Modifier = Modifier) {
-    val shimmerColor = ElegantDarkBorder.copy(alpha = if (isAppDarkTheme) 0.45f else 0.65f)
+    val baseColor = ElegantDarkBorder.copy(alpha = if (isAppDarkTheme) 0.32f else 0.48f)
+    val highlightColor = ElegantDarkSurface.copy(alpha = if (isAppDarkTheme) 0.92f else 0.95f)
+    val transition = rememberInfiniteTransition(label = "feed_shimmer")
+    val shimmerX by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "feed_shimmer_x"
+    )
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(shimmerX, 0f),
+        end = Offset(shimmerX + 420f, 180f)
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -487,7 +510,7 @@ fun FeedLoadingSkeletonCard(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(shimmerColor)
+                .background(shimmerBrush)
         )
         Row(
             modifier = Modifier
@@ -499,7 +522,7 @@ fun FeedLoadingSkeletonCard(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(shimmerColor)
+                    .background(shimmerBrush)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(
@@ -511,14 +534,14 @@ fun FeedLoadingSkeletonCard(modifier: Modifier = Modifier) {
                         .fillMaxWidth(0.92f)
                         .height(14.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(shimmerColor)
+                        .background(shimmerBrush)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.62f)
                         .height(11.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(shimmerColor)
+                        .background(shimmerBrush)
                 )
             }
         }

@@ -8,10 +8,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,7 +86,12 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.theme.ElegantDarkBg
 import com.example.ui.theme.ElegantDarkBorder
@@ -236,6 +247,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            "com.example.action.SHORTCUT_VOICE_SEARCH",
+            "com.example.action.SHORTCUT_SHORTS",
+            "com.example.action.SHORTCUT_QUEUE" -> {
+                viewModel.triggerShortcutAction(intent.action.orEmpty())
+            }
         }
     }
 }
@@ -269,10 +285,40 @@ fun MainAppContent(
     val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
     val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
     val favoriteVideos by viewModel.favoriteVideos.collectAsStateWithLifecycle()
-    val hasFullscreenOverlay = browserUrl != null || youtubePlayerUrl != null
+    val vaultedFilePaths by viewModel.vaultedFilePaths.collectAsStateWithLifecycle()
+    val downloadPulseToken by viewModel.downloadLaunchPulseToken.collectAsStateWithLifecycle()
+    val pendingShortcutAction by viewModel.pendingShortcutAction.collectAsStateWithLifecycle()
+
+    var showSplashOverlay by rememberSaveable { mutableStateOf(true) }
+    var isYtPlayerMinimized by rememberSaveable { mutableStateOf(false) }
+
+    val hasFullscreenOverlay = browserUrl != null || (youtubePlayerUrl != null && !isYtPlayerMinimized)
+
+    // Handle launcher shortcut navigation (Shorts / Queue)
+    LaunchedEffect(pendingShortcutAction) {
+        when (pendingShortcutAction) {
+            "com.example.action.SHORTCUT_SHORTS" -> {
+                viewModel.consumeShortcutAction()
+                navController.navigate(Screen.SHORTS.route) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            "com.example.action.SHORTCUT_QUEUE" -> {
+                viewModel.consumeShortcutAction()
+                navController.navigate(Screen.DOWNLOADER.route) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+    }
 
     val screens = listOf(
         Screen.HOME,
+        Screen.SHORTS,
         Screen.DOWNLOADER,
         Screen.PLAYER,
         Screen.SETTINGS
@@ -291,8 +337,11 @@ fun MainAppContent(
 
     LaunchedEffect(youtubePlayerUrl) {
         if (youtubePlayerUrl != null) {
-            // Avoid overlapping audio with any offline MediaPlaybackService track
+            // Restore player when launching a video & avoid overlap with offline audio
+            isYtPlayerMinimized = false
             com.example.service.MediaPlaybackService.instance?.pause()
+        } else {
+            isYtPlayerMinimized = false
         }
     }
 
@@ -339,7 +388,7 @@ fun MainAppContent(
             modifier = Modifier.fillMaxSize(),
             containerColor = com.example.ui.theme.ElegantDarkBg,
             topBar = {
-                if (currentRoute != Screen.HOME.route) {
+                if (currentRoute != Screen.HOME.route && currentRoute != Screen.SHORTS.route) {
                     AppHeader(
                         title = when (currentRoute) {
                             Screen.PLAYER.route -> "My Files"
@@ -407,6 +456,7 @@ fun MainAppContent(
                                 screens = screens,
                                 currentRoute = currentRoute,
                                 activeDownloadingCount = activeDownloadingCount,
+                                downloadPulseToken = downloadPulseToken,
                                 onSelectScreen = { screen ->
                                     if (currentRoute != screen.route) {
                                         navController.navigate(screen.route) {
@@ -512,8 +562,22 @@ fun MainAppContent(
                 NavHost(
                     navController = navController,
                     startDestination = Screen.HOME.route,
-                    enterTransition = { fadeIn(animationSpec = tween(200)) },
-                    exitTransition = { fadeOut(animationSpec = tween(200)) }
+                    enterTransition = {
+                        fadeIn(animationSpec = tween(220)) +
+                            slideInHorizontally(initialOffsetX = { it / 16 }, animationSpec = tween(220))
+                    },
+                    exitTransition = {
+                        fadeOut(animationSpec = tween(180)) +
+                            slideOutHorizontally(targetOffsetX = { -it / 16 }, animationSpec = tween(180))
+                    },
+                    popEnterTransition = {
+                        fadeIn(animationSpec = tween(220)) +
+                            slideInHorizontally(initialOffsetX = { -it / 16 }, animationSpec = tween(220))
+                    },
+                    popExitTransition = {
+                        fadeOut(animationSpec = tween(180)) +
+                            slideOutHorizontally(targetOffsetX = { it / 16 }, animationSpec = tween(180))
+                    }
                 ) {
                     composable(Screen.HOME.route) {
                         HomeScreen(
@@ -535,6 +599,10 @@ fun MainAppContent(
                         )
                     }
 
+                    composable(Screen.SHORTS.route) {
+                        com.example.ui.screens.ShortsScreen(viewModel = viewModel)
+                    }
+
                     composable(Screen.PLAYER.route) {
                         com.example.ui.screens.MediaLibraryScreen(
                             onPlayTrack = { track, playlist ->
@@ -545,7 +613,13 @@ fun MainAppContent(
                                 } else {
                                     isAudioSheetOpen = true
                                 }
-                            }
+                            },
+                            vaultedPaths = vaultedFilePaths,
+                            hasVaultPin = { viewModel.hasVaultPin() },
+                            onSetVaultPin = { pin -> viewModel.setVaultPin(pin) },
+                            onVerifyVaultPin = { pin -> viewModel.verifyVaultPin(pin) },
+                            onAddFileToVault = { path -> viewModel.addFileToVault(path) },
+                            onRemoveFileFromVault = { path -> viewModel.removeFileFromVault(path) }
                         )
                     }
 
@@ -686,7 +760,13 @@ fun MainAppContent(
                 },
                 onFetchVideoDetails = { vid -> viewModel.fetchYouTubeVideoDetails(vid) },
                 onFetchComments = { vid -> viewModel.fetchYouTubeVideoComments(vid) },
-                onClose = { viewModel.closeYouTubeCleanPlayer() },
+                onClose = {
+                    isYtPlayerMinimized = false
+                    viewModel.closeYouTubeCleanPlayer()
+                },
+                isMinimized = isYtPlayerMinimized,
+                onMinimize = { isYtPlayerMinimized = true },
+                onRestore = { isYtPlayerMinimized = false },
                 onDownloadClick = { urlToSave ->
                     val meta = youtubePlayerInitialItem
                     viewModel.openQuickDownloadSheet(
@@ -696,10 +776,19 @@ fun MainAppContent(
                     )
                 },
                 onOpenInBrowser = { urlToBrowse ->
+                    isYtPlayerMinimized = false
                     viewModel.closeYouTubeCleanPlayer()
                     viewModel.openInAppBrowser(urlToBrowse)
                 },
-                modifier = Modifier.zIndex(50f)
+                modifier = if (isYtPlayerMinimized) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 86.dp)
+                        .zIndex(50f)
+                } else {
+                    Modifier.zIndex(50f)
+                }
             )
         }
 
@@ -718,8 +807,67 @@ fun MainAppContent(
             onRetry = { viewModel.retryQuickDownloadSheet() },
             onDismiss = { viewModel.dismissQuickDownloadSheet() }
         )
+
+        // Flying Glowing Dot Animation whenever a new download starts
+        FlyingDownloadDotOverlay(
+            pulseToken = downloadPulseToken,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(90f)
+        )
+
+        // Pro-level animated launch splash (~1.1s smooth fade+zoom exit)
+        if (showSplashOverlay) {
+            com.example.ui.components.AnimatedSplashOverlay(
+                onFinished = { showSplashOverlay = false }
+            )
+        }
         }
     }
+    }
+}
+
+@Composable
+private fun FlyingDownloadDotOverlay(
+    pulseToken: Long,
+    modifier: Modifier = Modifier
+) {
+    val progress = remember { Animatable(0f) }
+    var visible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pulseToken) {
+        if (pulseToken > 0L) {
+            visible = true
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+            )
+            visible = false
+        }
+    }
+
+    if (visible) {
+        val p = progress.value
+        Box(modifier = modifier) {
+            val offsetY = (p * 340f).dp
+            val alpha = (1f - (p * p * 0.65f)).coerceIn(0f, 1f)
+            val scale = 1.2f - (p * 0.55f)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(y = offsetY)
+                    .scale(scale)
+                    .alpha(alpha)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(ElegantLavender, com.example.ui.theme.AccentCyan)
+                        )
+                    )
+            )
+        }
     }
 }
 
@@ -728,14 +876,30 @@ private fun FloatingPillBottomBar(
     screens: List<Screen>,
     currentRoute: String?,
     activeDownloadingCount: Int,
+    downloadPulseToken: Long = 0L,
     onSelectScreen: (Screen) -> Unit
 ) {
     val isDark = isAppDarkTheme
+    val haptic = LocalHapticFeedback.current
+    val badgeBounce = remember { Animatable(1f) }
+    LaunchedEffect(downloadPulseToken) {
+        if (downloadPulseToken > 0L) {
+            badgeBounce.snapTo(1.45f)
+            badgeBounce.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -754,7 +918,7 @@ private fun FloatingPillBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -762,6 +926,7 @@ private fun FloatingPillBottomBar(
                     val isSelected = currentRoute == screen.route
                     val label = when (screen) {
                         Screen.HOME -> "Home"
+                        Screen.SHORTS -> "Shorts"
                         Screen.DOWNLOADER -> "Queue"
                         Screen.PLAYER -> "Files"
                         Screen.SETTINGS -> "Settings"
@@ -789,7 +954,10 @@ private fun FloatingPillBottomBar(
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = ripple(bounded = true, color = ElegantLavender.copy(alpha = 0.2f)),
-                                onClick = { onSelectScreen(screen) }
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectScreen(screen)
+                                }
                             )
                             .testTag("nav_item_${screen.route}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -798,15 +966,16 @@ private fun FloatingPillBottomBar(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .scale(if (screen == Screen.DOWNLOADER) badgeBounce.value else 1f)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(pillBg)
-                                .padding(horizontal = 16.dp, vertical = 5.dp)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Icon(
                                 imageVector = if (isSelected) screen.selectedIcon else screen.unselectedIcon,
                                 contentDescription = label,
                                 tint = iconTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                             if (screen == Screen.DOWNLOADER && activeDownloadingCount > 0) {
                                 Box(
@@ -840,7 +1009,7 @@ private fun FloatingPillBottomBar(
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 10.5.sp
+                                fontSize = 10.sp
                             )
                         )
                     }

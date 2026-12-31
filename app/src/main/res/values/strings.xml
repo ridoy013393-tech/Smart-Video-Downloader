@@ -8,4 +8,10 @@
     <string name="link_channel_desc">Notifications when a valid video link is copied to clipboard</string>
     <string name="media_channel_name">Media Playback</string>
     <string name="media_channel_desc">Shows playback controls on lock screen and notification shade</string>
+    <string name="shortcut_voice_short">Voice Search</string>
+    <string name="shortcut_voice_long">Search videos by voice</string>
+    <string name="shortcut_shorts_short">Shorts</string>
+    <string name="shortcut_shorts_long">Open vertical Shorts feed</string>
+    <string name="shortcut_queue_short">Downloads</string>
+    <string name="shortcut_queue_long">Open download queue</string>
 </resources>

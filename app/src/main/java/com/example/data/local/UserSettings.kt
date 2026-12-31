@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 class UserSettings(context: Context) {
 
@@ -119,6 +120,15 @@ class UserSettings(context: Context) {
 
     private val _favoriteVideos = MutableStateFlow(loadFeedItemList(KEY_FAVORITE_VIDEOS))
     val favoriteVideos: StateFlow<List<FeedVideoItem>> = _favoriteVideos.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow(loadStringList(KEY_SEARCH_HISTORY))
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private val _vaultPinHash = MutableStateFlow(prefs.getString(KEY_VAULT_PIN_HASH, "").orEmpty())
+    val vaultPinHash: StateFlow<String> = _vaultPinHash.asStateFlow()
+
+    private val _vaultedFilePaths = MutableStateFlow(loadStringSet(KEY_VAULTED_FILES))
+    val vaultedFilePaths: StateFlow<Set<String>> = _vaultedFilePaths.asStateFlow()
 
     private fun loadTheme(): AppTheme {
         val name = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name) ?: AppTheme.SYSTEM.name
@@ -352,6 +362,93 @@ class UserSettings(context: Context) {
         saveFeedItemList(KEY_FAVORITE_VIDEOS, updated)
     }
 
+    fun addSearchHistory(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val updated = (listOf(clean) + _searchHistory.value.filterNot { it.equals(clean, ignoreCase = true) })
+            .take(MAX_SEARCH_HISTORY)
+        _searchHistory.value = updated
+        saveStringList(KEY_SEARCH_HISTORY, updated)
+    }
+
+    fun removeSearchHistory(query: String) {
+        val updated = _searchHistory.value.filterNot { it.equals(query, ignoreCase = true) }
+        _searchHistory.value = updated
+        saveStringList(KEY_SEARCH_HISTORY, updated)
+    }
+
+    fun clearSearchHistory() {
+        _searchHistory.value = emptyList()
+        prefs.edit().remove(KEY_SEARCH_HISTORY).apply()
+    }
+
+    fun hasVaultPin(): Boolean = _vaultPinHash.value.isNotBlank()
+
+    fun setVaultPin(pin: String) {
+        val hash = sha256(pin.trim())
+        prefs.edit().putString(KEY_VAULT_PIN_HASH, hash).apply()
+        _vaultPinHash.value = hash
+    }
+
+    fun verifyVaultPin(pin: String): Boolean {
+        val saved = _vaultPinHash.value
+        if (saved.isBlank()) return false
+        return saved == sha256(pin.trim())
+    }
+
+    fun addFileToVault(path: String) {
+        val clean = path.trim()
+        if (clean.isBlank()) return
+        val updated = _vaultedFilePaths.value + clean
+        _vaultedFilePaths.value = updated
+        saveStringSet(KEY_VAULTED_FILES, updated)
+    }
+
+    fun removeFileFromVault(path: String) {
+        val clean = path.trim()
+        if (clean.isBlank()) return
+        val updated = _vaultedFilePaths.value - clean
+        _vaultedFilePaths.value = updated
+        saveStringSet(KEY_VAULTED_FILES, updated)
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun saveStringList(key: String, items: List<String>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun loadStringList(key: String): List<String> {
+        val raw = prefs.getString(key, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i).trim()
+                    if (s.isNotBlank()) add(s)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveStringSet(key: String, items: Set<String>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun loadStringSet(key: String): Set<String> {
+        return loadStringList(key).toSet()
+    }
+
     private fun saveFeedItemList(key: String, items: List<FeedVideoItem>) {
         try {
             val arr = JSONArray()
@@ -455,6 +552,10 @@ class UserSettings(context: Context) {
         private const val KEY_MOBILE_STREAM_QUALITY = "mobile_stream_quality"
         private const val KEY_WATCH_HISTORY = "watch_history_json"
         private const val KEY_FAVORITE_VIDEOS = "favorite_videos_json"
+        private const val KEY_SEARCH_HISTORY = "search_history_json"
+        private const val KEY_VAULT_PIN_HASH = "vault_pin_sha256"
+        private const val KEY_VAULTED_FILES = "vaulted_file_paths_json"
         private const val MAX_WATCH_HISTORY = 50
+        private const val MAX_SEARCH_HISTORY = 12
     }
 }

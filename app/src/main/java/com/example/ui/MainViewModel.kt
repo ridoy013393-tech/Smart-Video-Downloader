@@ -191,6 +191,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val mobileStreamQuality: StateFlow<String> = app.userSettings.mobileStreamQuality
     val watchHistory: StateFlow<List<FeedVideoItem>> = app.userSettings.watchHistory
     val favoriteVideos: StateFlow<List<FeedVideoItem>> = app.userSettings.favoriteVideos
+    val searchHistory: StateFlow<List<String>> = app.userSettings.searchHistory
+    val vaultedFilePaths: StateFlow<Set<String>> = app.userSettings.vaultedFilePaths
+
+    // Vertical Shorts Feed State
+    private val _shortsFeedState = MutableStateFlow<FeedUiState>(FeedUiState.Loading)
+    val shortsFeedState: StateFlow<FeedUiState> = _shortsFeedState.asStateFlow()
+    private var shortsFeedLoaded = false
+
+    // Flying Download Pulse Event Token (triggers Queue badge bounce + dot flight)
+    private val _downloadLaunchPulseToken = MutableStateFlow(0L)
+    val downloadLaunchPulseToken: StateFlow<Long> = _downloadLaunchPulseToken.asStateFlow()
+
+    // App Launcher Shortcut Pending Trigger
+    private val _pendingShortcutAction = MutableStateFlow<String?>(null)
+    val pendingShortcutAction: StateFlow<String?> = _pendingShortcutAction.asStateFlow()
+
+    fun triggerShortcutAction(action: String) {
+        _pendingShortcutAction.value = action
+    }
+
+    fun consumeShortcutAction() {
+        _pendingShortcutAction.value = null
+    }
+
+    fun triggerDownloadPulse() {
+        _downloadLaunchPulseToken.value = System.currentTimeMillis()
+    }
+
+    fun removeSearchHistory(query: String) {
+        app.userSettings.removeSearchHistory(query)
+    }
+
+    fun clearSearchHistory() {
+        app.userSettings.clearSearchHistory()
+    }
+
+    fun hasVaultPin(): Boolean = app.userSettings.hasVaultPin()
+    fun setVaultPin(pin: String) = app.userSettings.setVaultPin(pin)
+    fun verifyVaultPin(pin: String): Boolean = app.userSettings.verifyVaultPin(pin)
+    fun addFileToVault(path: String) = app.userSettings.addFileToVault(path)
+    fun removeFileFromVault(path: String) = app.userSettings.removeFileFromVault(path)
+
+    fun ensureShortsFeedLoaded() {
+        if (!shortsFeedLoaded) {
+            shortsFeedLoaded = true
+            refreshShortsFeed()
+        }
+    }
+
+    fun refreshShortsFeed() {
+        val shortsQuery = "bangla viral shorts trending 2026"
+        viewModelScope.launch {
+            _shortsFeedState.value = FeedUiState.Loading
+            val res = feedRepo.fetchVideos(
+                query = shortsQuery,
+                category = FeedCategory.SHORT_CLIPS,
+                isCustomSearch = false,
+                limit = 20,
+                refreshSeed = kotlin.random.Random.nextInt(1, 999)
+            )
+            _shortsFeedState.value = res.fold(
+                onSuccess = { list ->
+                    if (list.isEmpty()) {
+                        FeedUiState.Error("কোনো Shorts পাওয়া যায়নি।", FeedCategory.SHORT_CLIPS)
+                    } else {
+                        FeedUiState.Success(
+                            videos = list,
+                            category = FeedCategory.SHORT_CLIPS,
+                            query = shortsQuery
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    FeedUiState.Error(
+                        message = err.message ?: "Shorts লোড করা যায়নি।",
+                        category = FeedCategory.SHORT_CLIPS
+                    )
+                }
+            )
+        }
+    }
 
     // Room Database Flows
     val queueDownloads: StateFlow<List<DownloadEntity>> = downloadManager.getQueueDownloads()
@@ -604,6 +685,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectFeedCategory(_selectedFeedCategory.value)
             return
         }
+        app.userSettings.addSearchHistory(clean)
         _feedCustomQuery.value = clean
         loadHomeFeed(category = _selectedFeedCategory.value, customQuery = clean, forceRefresh = true, isPullRefresh = false)
     }
@@ -835,6 +917,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startDownload(video: VideoMetadata, option: MediaQualityOption) {
+        triggerDownloadPulse()
         viewModelScope.launch {
             downloadManager.enqueueDownload(video, option)
         }
