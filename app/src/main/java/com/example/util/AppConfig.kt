@@ -21,8 +21,8 @@ object AppConfig {
     const val DEVELOPER_EMAIL = "mehedi0169019@gmail.com"
 
     // Central App Version & Build info (keep synced with app/build.gradle.kts)
-    const val APP_VERSION = "1.9.2"
-    const val BUILD_NUMBER = "21"
+    const val APP_VERSION = "2.0.0"
+    const val BUILD_NUMBER = "22"
 
     const val APP_DESCRIPTION =
         "Smart Video Downloader is a modern and easy-to-use video downloading application designed to provide a simple, fast and convenient downloading experience."

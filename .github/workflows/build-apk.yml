@@ -83,10 +83,10 @@ jobs:
 
       - name: Auto-Bump Version for This Build
         run: |
-          BASE_CODE=21
+          BASE_CODE=22
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
           AUTO_CODE=$((BASE_CODE + RUN_NUM))
-          AUTO_NAME="1.9.${RUN_NUM}"
+          AUTO_NAME="2.0.${RUN_NUM}"
           echo "Auto-bumping version to v${AUTO_NAME} (versionCode=${AUTO_CODE})"
           sed -i -E "s/versionCode = [0-9]+/versionCode = ${AUTO_CODE}/" app/build.gradle.kts
           sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${AUTO_NAME}\"/" app/build.gradle.kts
@@ -101,8 +101,8 @@ jobs:
       - name: Prepare Downloadable APK File
         id: apk_info
         run: |
-          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.9.2")}"
-          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "21")}"
+          VERSION_NAME="${BUILD_VERSION_NAME:-$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' || echo "2.0.0")}"
+          VERSION_CODE="${BUILD_VERSION_CODE:-$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' || echo "22")}"
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           OUT_DIR="apk-release"
           mkdir -p "$OUT_DIR"
@@ -129,10 +129,11 @@ jobs:
           body: |
             <!-- versionCode: ${{ steps.apk_info.outputs.version_code }} -->
             ## Smart Video Downloader v${{ steps.apk_info.outputs.version }} (Build ${{ steps.apk_info.outputs.version_code }})
-            - Added hidden, PIN-locked **Private Links Vault** (accessible discreetly via lock icon inside **Others**)
-            - Organize personal bookmarks in serial order with categories, search, reorder, and one-tap browser launch
-            - Inline vertical auto-playing YouTube Shorts player & ultra-smooth ~720ms GPU launch animation
-            - Clean Home & Settings layout with custom link shortcuts via **Others**
+            - **100% On-Device Engine (Phone's Own IP)** — zero external server needed (`yt-dlp` embedded)
+            - **Full 144p to 1080p, 2K & 4K/8K Support** with **FFmpeg lossless video + audio merge**
+            - **Turbo High-Speed Downloads** combining 16-socket engine + **aria2c (16x connections)**
+            - **Universal Phone Support**: 32-bit (`armeabi-v7a`), 64-bit (`arm64-v8a`), `x86` & `x86_64`
+            - In-app **Video Engine** updater inside **Settings → App**
             - In-place update support (consistent signing key — no uninstall needed)
 
             Download the `.apk` file below to update directly without uninstalling the old app.

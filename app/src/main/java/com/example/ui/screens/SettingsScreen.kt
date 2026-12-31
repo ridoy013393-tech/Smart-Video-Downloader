@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -94,6 +95,7 @@ fun SettingsScreen(
     val autoPlayNext by viewModel.autoPlayNext.collectAsStateWithLifecycle()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
 
     var showVideoQualityDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
@@ -236,6 +238,36 @@ fun SettingsScreen(
         // 3. APP & UPDATES
         SettingsSection(title = "APP") {
             SettingsItem(
+                icon = Icons.Filled.Speed,
+                title = "Video Engine (On-Device)",
+                subtitle = when (val st = engineState) {
+                    is com.example.data.remote.OnDeviceEngineState.Ready -> {
+                        val extras = buildList {
+                            if (st.hasFfmpeg) add("4K FFmpeg")
+                            if (st.hasAria2c) add("16x aria2c")
+                        }.joinToString(" • ")
+                        if (extras.isNotEmpty()) "v${st.version} • $extras • Tap to update"
+                        else "v${st.version} • Tap to update"
+                    }
+                    is com.example.data.remote.OnDeviceEngineState.Initializing -> "Setting up phone engine..."
+                    is com.example.data.remote.OnDeviceEngineState.Updating -> "Updating engine..."
+                    is com.example.data.remote.OnDeviceEngineState.Error -> "Engine error • Tap to retry"
+                    else -> "Phone IP mode (No server) • Tap to update"
+                },
+                onClick = {
+                    if (engineState !is com.example.data.remote.OnDeviceEngineState.Updating) {
+                        Toast.makeText(context, "Updating video engine...", Toast.LENGTH_SHORT).show()
+                        viewModel.updateVideoEngine { msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                testTag = "setting_item_update_engine"
+            )
+
+            HorizontalDivider(color = ElegantDarkBorder.copy(alpha = 0.5f))
+
+            SettingsItem(
                 icon = Icons.Filled.SystemUpdate,
                 title = "Check for Updates",
                 subtitle = when (val state = updateCheckState) {
@@ -270,7 +302,7 @@ fun SettingsScreen(
     }
 
     if (showVideoQualityDialog) {
-        val qualities = listOf("Best Available", "1080p FHD", "720p HD", "480p SD", "360p")
+        val qualities = listOf("Best Available", "2160p 4K UHD", "1440p 2K QHD", "1080p FHD", "720p HD", "480p SD", "360p")
         AlertDialog(
             onDismissRequest = { showVideoQualityDialog = false },
             title = { Text("Default Video Quality", color = ElegantTextPrimary) },

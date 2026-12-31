@@ -10,6 +10,7 @@ import com.example.data.model.MediaQualityOption
 import com.example.data.model.MediaType
 import com.example.data.model.VideoMetadata
 import com.example.data.remote.CentralApiConfig
+import com.example.data.remote.OnDeviceVideoEngine
 import com.example.data.remote.VideoAnalysisResult
 import com.example.data.remote.VideoInfoRepository
 import com.example.service.DownloadForegroundService
@@ -626,7 +627,11 @@ class DownloadManagerRepository(
                     }
                 }
             }
-            // Fallback to single stream only if dual-stream could not recover after retries
+            // Before dropping to video-only, try 100% on-device yt-dlp + aria2c (16x) + FFmpeg 4K merge
+            if (tryOnDeviceYtDlpDownload(downloadId, currentEntity, targetFile)) {
+                return@withContext
+            }
+            // Fallback to single stream only if on-device engine also could not finish
             currentEntity = currentEntity.copy(audioDownloadUrl = null)
         }
 
@@ -776,6 +781,10 @@ class DownloadManagerRepository(
                     downloadedBytes = savedBytes
                     delay((1200L * attempt).coerceAtMost(6000L))
                 } else {
+                    // Final safety net: run 100% on-device yt-dlp + aria2c + FFmpeg directly using phone IP
+                    if (tryOnDeviceYtDlpDownload(downloadId, currentEntity, targetFile)) {
+                        return@withContext
+                    }
                     val errorMsg = when {
                         !NetworkHelper.isNetworkAvailable(context) -> "ইন্টারনেট সংযোগ বিচ্ছিন্ন হয়েছে।"
                         e is SocketTimeoutException -> "ডাউনলোড সংযোগ টাইমআউট হয়েছে। আবার চেষ্টা করলে বাকি অংশ থেকে শুরু হবে।"
@@ -787,6 +796,96 @@ class DownloadManagerRepository(
                     return@withContext
                 }
             }
+        }
+    }
+
+    /**
+     * Runs 100% on-device yt-dlp + aria2c (16 parallel connections) + FFmpeg lossless merge
+     * directly using the phone's own IP address (supports 144p up to 1080p, 2K, 4K, 8K).
+     */
+    private suspend fun tryOnDeviceYtDlpDownload(
+        downloadId: Long,
+        entity: DownloadEntity,
+        targetFile: File
+    ): Boolean = withContext(Dispatchers.IO) {
+        val originalUrl = entity.originalVideoUrl.trim()
+        if (!originalUrl.startsWith("http://", true) && !originalUrl.startsWith("https://", true)) {
+            return@withContext false
+        }
+        return@withContext try {
+            downloadDao.updateStatus(downloadId, DownloadStatus.DOWNLOADING, null)
+            var lastDbTime = System.currentTimeMillis()
+            var lastNotifTime = System.currentTimeMillis()
+
+            val result = OnDeviceVideoEngine.downloadWithYtDlp(
+                context = context,
+                url = originalUrl,
+                targetFile = targetFile,
+                qualityLabel = entity.quality.orEmpty(),
+                isAudioOnly = entity.mediaType == MediaType.AUDIO,
+                processId = "dl_$downloadId",
+                useAria2c = true
+            ) { progress ->
+                val statusMsg = if (progress.isMerging) "FFmpeg দিয়ে 4K ভিডিও ও অডিও মার্জ হচ্ছে..." else null
+                updateLiveProgress(
+                    DownloadProgressInfo(
+                        id = downloadId,
+                        downloadedBytes = progress.downloadedBytes,
+                        totalBytes = progress.totalBytes,
+                        progressPercentage = progress.percent,
+                        speedBytesPerSec = progress.speedBytesPerSec,
+                        remainingSeconds = progress.etaSeconds,
+                        status = DownloadStatus.DOWNLOADING,
+                        errorMessage = statusMsg,
+                        isMuxing = progress.isMerging
+                    )
+                )
+                val now = System.currentTimeMillis()
+                if (now - lastDbTime >= 3500L && progress.totalBytes > 0L) {
+                    lastDbTime = now
+                    scope.launch {
+                        downloadDao.updateProgress(downloadId, progress.downloadedBytes, progress.totalBytes)
+                    }
+                }
+                if (now - lastNotifTime >= 1000L && userSettings.notificationsEnabled.value) {
+                    lastNotifTime = now
+                    notificationHelper.showProgressNotification(
+                        downloadId = downloadId,
+                        title = entity.title,
+                        progressPercent = progress.percent,
+                        downloadedBytes = progress.downloadedBytes,
+                        totalBytes = progress.totalBytes,
+                        speedBytesPerSec = progress.speedBytesPerSec,
+                        remainingSeconds = progress.etaSeconds,
+                        status = DownloadStatus.DOWNLOADING
+                    )
+                }
+            }
+
+            val outFile = result.outputFile
+            if (result.success && outFile != null && outFile.exists() && outFile.length() > 0L) {
+                val resolvedExt = outFile.extension.ifBlank { entity.format }
+                finalizeDownloadCompletion(
+                    downloadId = downloadId,
+                    entity = entity.copy(format = resolvedExt, filePath = outFile.absolutePath),
+                    targetFile = outFile,
+                    finalBytes = outFile.length()
+                )
+                true
+            } else {
+                false
+            }
+        } catch (e: CancellationException) {
+            val st = downloadDao.getDownloadByIdOnce(downloadId)?.status
+            if (st == DownloadStatus.DOWNLOADING) {
+                downloadDao.updateStatus(downloadId, DownloadStatus.PAUSED)
+            }
+            if (userSettings.notificationsEnabled.value) {
+                notificationHelper.cancelNotification(downloadId)
+            }
+            throw e
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -926,7 +1025,14 @@ class DownloadManagerRepository(
                 )
             )
 
-            val muxSuccess = MediaMuxerHelper.muxVideoAndAudio(tempVideo, tempAudio, targetFile)
+            // Prefer bundled FFmpeg for lossless 1080p / 2K / 4K / VP9 / AV1 / Opus merging,
+            // with native Android MediaMuxer as instant backup.
+            val ffmpegMerged = OnDeviceVideoEngine.muxWithFfmpeg(context, tempVideo, tempAudio, targetFile)
+            val muxSuccess = if (ffmpegMerged) {
+                true
+            } else {
+                MediaMuxerHelper.muxVideoAndAudio(tempVideo, tempAudio, targetFile)
+            }
             if (!muxSuccess) {
                 if (tempVideo.exists() && tempVideo.length() > 0) {
                     if (targetFile.exists()) targetFile.delete()
@@ -1382,6 +1488,7 @@ class DownloadManagerRepository(
     }
 
     private suspend fun pauseDownloadInternal(downloadId: Long, reason: String? = null) {
+        cancelOnDeviceProcesses(downloadId)
         activeJobs[downloadId]?.cancel()
         activeJobs.remove(downloadId)
 
@@ -1516,6 +1623,7 @@ class DownloadManagerRepository(
      * Cancels and deletes a download
      */
     fun cancelDownload(downloadId: Long, deleteFile: Boolean = true) {
+        cancelOnDeviceProcesses(downloadId)
         activeJobs[downloadId]?.cancel()
         activeJobs.remove(downloadId)
 
@@ -1587,6 +1695,7 @@ class DownloadManagerRepository(
         scope.launch {
             val queueItems = downloadDao.getQueueDownloadsOnce()
             for (item in queueItems) {
+                cancelOnDeviceProcesses(item.id)
                 activeJobs[item.id]?.cancel()
                 activeJobs.remove(item.id)
                 cleanupTempArtifacts(item.id, item.filePath, deleteTargetFile = true)
@@ -1716,6 +1825,12 @@ class DownloadManagerRepository(
             smartDownloader.clearChunkState(targetFile)
             if (deleteTargetFile && targetFile.exists()) targetFile.delete()
         }
+    }
+
+    private fun cancelOnDeviceProcesses(downloadId: Long) {
+        OnDeviceVideoEngine.cancelProcess("dl_$downloadId")
+        OnDeviceVideoEngine.cancelProcess("dl_${downloadId}_std")
+        OnDeviceVideoEngine.cancelProcess("dl_${downloadId}_fallback")
     }
 
     private fun isOfflineNetworkException(e: Throwable): Boolean {

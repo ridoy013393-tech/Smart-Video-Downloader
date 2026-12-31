@@ -38,6 +38,12 @@ class SmartDownloaderApplication : Application(), ImageLoaderFactory {
         instance = this
         notificationHelper.setupNotificationChannels()
         notificationHelper.cleanStaleNotifications()
+
+        // Warm up embedded on-device yt-dlp / FFmpeg / aria2c engine off the main thread
+        // so launch animation stays instant while binaries prepare for 4K extraction & merging.
+        applicationScope.launch {
+            com.example.data.remote.OnDeviceVideoEngine.ensureInitialized(this@SmartDownloaderApplication)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

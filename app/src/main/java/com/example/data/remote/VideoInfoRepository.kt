@@ -65,7 +65,27 @@ class VideoInfoRepository(
             }
         }
 
-        // 3. For arbitrary non-major websites, run Universal HTML/HLS/Iframe video extractor first
+        // 3. PRIMARY: 100% On-Device yt-dlp Engine (Phone's Own IP, zero server dependency, up to 4K/8K + Audio)
+        val appContext = try {
+            com.example.SmartDownloaderApplication.instance
+        } catch (_: Throwable) {
+            null
+        }
+        if (appContext != null) {
+            val safeCookies = cookieHeader?.takeIf { it.isNotBlank() }
+                ?: UniversalVideoExtractor.getSafeCookies(trimmedUrl)
+            val onDeviceMeta = OnDeviceVideoEngine.extractMetadata(
+                context = appContext,
+                url = trimmedUrl,
+                refererUrl = refererUrl,
+                cookieHeader = safeCookies
+            )
+            if (onDeviceMeta != null && onDeviceMeta.availableFormats.isNotEmpty()) {
+                return@withContext VideoAnalysisResult.Success(onDeviceMeta)
+            }
+        }
+
+        // 4. Fallback for arbitrary non-major websites: Universal HTML/HLS/Iframe video extractor
         if (!isKnownMajorPlatform) {
             val universalMeta = UniversalVideoExtractor.extractFromWebpage(
                 pageUrl = trimmedUrl,
@@ -77,7 +97,7 @@ class VideoInfoRepository(
             }
         }
 
-        // 4. High-speed Direct Native Resolver for TikTok videos (TikTok CDN direct stream)
+        // 5. Fallback Direct Native Resolver for TikTok videos (TikTok CDN direct stream)
         val isTikTok = isTikTokUrl(trimmedUrl)
         if (isTikTok) {
             val tikTokDirect = resolveTikTokViaApi(trimmedUrl)
@@ -86,7 +106,7 @@ class VideoInfoRepository(
             }
         }
 
-        // 5. Query central extraction API for social/streaming platforms (YouTube, TikTok, FB, IG, etc.)
+        // 6. Backup central extraction API if on-device engine was unavailable
         val apiUrl = CentralApiConfig.buildApiUrl(trimmedUrl)
         val request = Request.Builder()
             .url(apiUrl)

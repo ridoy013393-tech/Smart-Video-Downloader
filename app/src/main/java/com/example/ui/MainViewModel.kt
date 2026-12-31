@@ -1828,6 +1828,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getAiCoverArtUrl(title: String): String {
         return aiImageRepo.buildCoverArtUrl(title)
     }
+
+    // On-device yt-dlp / FFmpeg / aria2c engine status & updates
+    val engineState: StateFlow<com.example.data.remote.OnDeviceEngineState> =
+        com.example.data.remote.OnDeviceVideoEngine.engineState
+
+    fun updateVideoEngine(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val result = com.example.data.remote.OnDeviceVideoEngine.updateEngine(app)
+            result.fold(
+                onSuccess = { msg -> onResult(msg) },
+                onFailure = { err -> onResult("Update failed: ${err.localizedMessage ?: "Try again"}") }
+            )
+        }
+    }
 }
 
 sealed class ThumbnailDownloadState {

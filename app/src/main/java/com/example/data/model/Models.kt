@@ -59,7 +59,7 @@ data class DownloadProgressInfo(
 )
 
 enum class BatchQualityPreset(val title: String, val subtitle: String) {
-    BEST_VIDEO("Best Video", "Highest available video (1080p / 720p)"),
+    BEST_VIDEO("Best Video", "Highest available video (up to 4K / 1080p)"),
     STANDARD_VIDEO("Standard Video", "Balanced quality (480p / 360p)"),
     AUDIO_ONLY("Audio Only", "Extract MP3 / M4A audio only")
 }
